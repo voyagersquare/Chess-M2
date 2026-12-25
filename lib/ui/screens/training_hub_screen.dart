@@ -17,7 +17,7 @@ class TrainingHubScreen extends StatelessWidget {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         return ValueListenableBuilder<PlayerStats>(
           valueListenable: storage.stats,
           builder: (_, stats, _) {

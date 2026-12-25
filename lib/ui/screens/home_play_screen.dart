@@ -166,7 +166,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     );
   }
 
-  AppStrings get _s => AppStrings(_storage.settings.value.isCroatian);
+  AppStrings get _s => AppStrings(_storage.settings.value.langCode);
   bool get _isAtTip => _viewIndex == _moves.length - 1;
 
   ChessPosition get _displayedPosition {
@@ -1234,7 +1234,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: _storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         final theme = BoardThemeConfig.byId(settings.boardThemeId);
         final pieceStyle = PieceStyle.byId(settings.pieceStyleId);
         final pos = _displayedPosition;
@@ -1288,6 +1288,15 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           premoves: _premoves,
           onQueuePremove: (pm) {
             SoundService.instance.playMove();
+            // If engine finished right on the boundary frame, execute immediately!
+            if (!_engineThinking && _position.turn == _humanSide) {
+              final legal = _position.parseUci(pm.toBoardUci) ??
+                  _position.parseUci(pm.toUci(chess960: _chess960));
+              if (legal != null) {
+                _onHumanMove(legal);
+                return;
+              }
+            }
             setState(() => _premoves.add(pm));
           },
           onClearPremoves: () => setState(() => _premoves.clear()),
@@ -1365,12 +1374,14 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                 );
               }
 
-              // Portrait Honor X8 6.7" layout
+              // Honor X8 Portrait Layout: FIXED, non-scrolling chessboard always visible!
+              // Only the lower Coach / MoveList / Multi-PV / Opening Book area scrolls.
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // Fixed Top Header
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 8, 3),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 2),
                     child: Row(
                       children: [
                         const Icon(Icons.shield_moon_rounded,
@@ -1378,7 +1389,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                         const SizedBox(width: 6),
                         const Text(
                           'Chess M2',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(width: 8),
                         InkWell(
@@ -1426,46 +1437,70 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                       ],
                     ),
                   ),
+                  // Fixed Player Cards + Eval Bar + Chessboard (NEVER scrolls away!)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        barFor(topSide),
+                        if (_currentOpening != null || _premoves.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              if (_currentOpening != null)
+                                Expanded(
+                                  child: Text(
+                                    '📖 ${_currentOpening!.eco} · ${_currentOpening!.name}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.gold,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              if (_premoves.isNotEmpty)
+                                _PremoveChip(
+                                  count: _premoves.length,
+                                  hr: settings.isCroatian,
+                                  onClear: () => setState(() => _premoves.clear()),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 3),
+                        EvalBar(eval: _liveEval, orientation: _orientation, horizontal: true),
+                        const SizedBox(height: 3),
+                        // Responsive cap so the scrollable coach/book panel always has room
+                        LayoutBuilder(
+                          builder: (_, c) {
+                            final screenH = MediaQuery.of(context).size.height;
+                            final maxBoard = min(c.maxWidth, screenH * 0.46);
+                            return Center(
+                              child: SizedBox(
+                                width: maxBoard,
+                                height: maxBoard,
+                                child: boardWidget,
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        barFor(bottomSide),
+                        const SizedBox(height: 4),
+                      ],
+                    ),
+                  ),
+                  // Scrollable lower options area (board remains strictly pinned!)
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          barFor(topSide),
-                          if (_currentOpening != null || _premoves.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                if (_currentOpening != null)
-                                  Expanded(
-                                    child: Text(
-                                      '📖 ${_currentOpening!.eco} · ${_currentOpening!.name}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.gold,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                if (_premoves.isNotEmpty)
-                                  _PremoveChip(
-                                    count: _premoves.length,
-                                    hr: settings.isCroatian,
-                                    onClear: () => setState(() => _premoves.clear()),
-                                  ),
-                              ],
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          EvalBar(eval: _liveEval, orientation: _orientation, horizontal: true),
-                          const SizedBox(height: 4),
-                          boardWidget,
-                          const SizedBox(height: 5),
-                          barFor(bottomSide),
-                          const SizedBox(height: 5),
                           if (_moves.isNotEmpty) ...[
                             MoveListBar(
                               moves: _moves,
@@ -1487,11 +1522,12 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                             const SizedBox(height: 5),
                           ],
                           _buildEngineOrBookPanel(pos, settings),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                         ],
                       ),
                     ),
                   ),
+                  // Fixed Bottom Action Bar
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
                     decoration: const BoxDecoration(

@@ -71,12 +71,19 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
   void didUpdateWidget(covariant ChessBoardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.position.fen != widget.position.fen) {
-      _selectedSq = null;
-      _legalFromSelected = [];
-      _dragFromSq = null;
-      _dragPos = null;
-      _hoverSq = null;
-      _userArrows.clear();
+      // Preserve an active drag if the piece still belongs to our side
+      if (_dragFromSq != null &&
+          widget.allowedSide != null &&
+          widget.position.at(_dragFromSq!)?.side == widget.allowedSide) {
+        _userArrows.clear();
+      } else {
+        _selectedSq = null;
+        _legalFromSelected = [];
+        _dragFromSq = null;
+        _dragPos = null;
+        _hoverSq = null;
+        _userArrows.clear();
+      }
     }
   }
 
@@ -134,6 +141,18 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
     return true;
   }
 
+  void _queuePremoveMove(List<Piece?> board, int fromSq, int toSq) {
+    if (fromSq == toSq) return;
+    final movingPiece = board[fromSq];
+    if (movingPiece == null || movingPiece.side != widget.allowedSide) return;
+    final isPromo = movingPiece.type == PieceType.pawn &&
+        ((movingPiece.side == Side.white && rankOf(toSq) == 7) ||
+            (movingPiece.side == Side.black && rankOf(toSq) == 0));
+    widget.onQueuePremove?.call(
+      ChessMove(from: fromSq, to: toSq, promotion: isPromo ? PieceType.queen : null),
+    );
+  }
+
   Future<void> _handleSquareTap(int sq) async {
     if (widget.enableBoardTapOnly) {
       widget.onSquareTap?.call(sq);
@@ -144,23 +163,25 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
       setState(() => _userArrows.clear());
     }
 
-    // Premove mode: allow queuing unlimited premoves for our side
+    // Premove mode: chain unlimited premoves (including recapture onto friendly squares)
     if (_isPremoveMode) {
       final board = _displayBoard;
       if (_selectedSq != null && sq != _selectedSq) {
         final movingPiece = board[_selectedSq!];
+        final tappedPiece = board[sq];
         if (movingPiece != null && movingPiece.side == widget.allowedSide) {
-          final targetPiece = board[sq];
-          if (targetPiece == null || targetPiece.side != widget.allowedSide) {
-            final isPromo = movingPiece.type == PieceType.pawn &&
-                ((movingPiece.side == Side.white && rankOf(sq) == 7) ||
-                    (movingPiece.side == Side.black && rankOf(sq) == 0));
-            final promo = isPromo ? PieceType.queen : null;
-            widget.onQueuePremove?.call(
-              ChessMove(from: _selectedSq!, to: sq, promotion: promo),
-            );
+          // If tapping another own piece without dragging, allow selecting it OR recapture premove
+          if (tappedPiece == null || tappedPiece.side != widget.allowedSide) {
+            _queuePremoveMove(board, _selectedSq!, sq);
             setState(() {
               _selectedSq = null;
+              _legalFromSelected = [];
+            });
+            return;
+          } else {
+            // Switch selection to the newly tapped own piece
+            setState(() {
+              _selectedSq = sq;
               _legalFromSelected = [];
             });
             return;
@@ -174,13 +195,11 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
           _legalFromSelected = [];
         });
       } else {
+        // Keep existing premove chain intact — clear only via the explicit ✕ chip or Undo!
         setState(() {
           _selectedSq = null;
           _legalFromSelected = [];
         });
-        if (widget.premoves.isNotEmpty) {
-          widget.onClearPremoves?.call();
-        }
       }
       return;
     }
@@ -371,20 +390,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                   final fromSq = _dragFromSq!;
                   if (dropSq != null && dropSq != fromSq) {
                     if (_isPremoveMode) {
-                      final movingPiece = board[fromSq];
-                      final targetPiece = board[dropSq];
-                      if (movingPiece != null &&
-                          movingPiece.side == widget.allowedSide &&
-                          (targetPiece == null || targetPiece.side != widget.allowedSide)) {
-                        final isPromo = movingPiece.type == PieceType.pawn &&
-                            ((movingPiece.side == Side.white && rankOf(dropSq) == 7) ||
-                                (movingPiece.side == Side.black && rankOf(dropSq) == 0));
-                        widget.onQueuePremove?.call(ChessMove(
-                          from: fromSq,
-                          to: dropSq,
-                          promotion: isPromo ? PieceType.queen : null,
-                        ));
-                      }
+                      _queuePremoveMove(board, fromSq, dropSq);
                       setState(() {
                         _dragFromSq = null;
                         _selectedSq = null;

@@ -45,7 +45,7 @@ class SettingsScreen extends StatelessWidget {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         final hr = settings.isCroatian;
 
         return SafeArea(
@@ -355,14 +355,62 @@ class SettingsScreen extends StatelessWidget {
                       Row(
                         children: [
                           Expanded(child: Text(s.language)),
-                          SegmentedButton<bool>(
-                            segments: const [
-                              ButtonSegment(value: true, label: Text('HR')),
-                              ButtonSegment(value: false, label: Text('EN')),
-                            ],
-                            selected: {settings.isCroatian},
-                            onSelectionChanged: (v) =>
-                                storage.updateSettings(settings.copyWith(isCroatian: v.first)),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              showDialog<void>(
+                                context: context,
+                                builder: (ctx) => SimpleDialog(
+                                  backgroundColor: AppColors.surface,
+                                  title: Text(s.language),
+                                  children: kSupportedLanguages.map((lang) {
+                                    final selected = settings.langCode == lang.code;
+                                    return SimpleDialogOption(
+                                      onPressed: () {
+                                        storage.updateSettings(
+                                          settings.copyWith(langCode: lang.code),
+                                        );
+                                        Navigator.pop(ctx);
+                                      },
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            selected
+                                                ? Icons.check_circle_rounded
+                                                : Icons.circle_outlined,
+                                            size: 18,
+                                            color: selected
+                                                ? AppColors.accentBright
+                                                : AppColors.textSecondary,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Text(
+                                            lang.label,
+                                            style: TextStyle(
+                                              fontWeight: selected
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w500,
+                                              color: selected
+                                                  ? AppColors.accentBright
+                                                  : AppColors.textPrimary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.language_rounded, size: 17),
+                            label: Text(
+                              kSupportedLanguages
+                                  .firstWhere(
+                                    (l) => l.code == settings.langCode,
+                                    orElse: () => kSupportedLanguages.first,
+                                  )
+                                  .label,
+                              style: const TextStyle(fontSize: 12),
+                            ),
                           ),
                         ],
                       ),

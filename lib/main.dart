@@ -103,7 +103,7 @@ class _MainShellState extends State<_MainShell> {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: StorageService.instance.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         return Scaffold(
           body: IndexedStack(
             index: _tab,

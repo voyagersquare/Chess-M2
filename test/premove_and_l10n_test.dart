@@ -1,0 +1,49 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:chess_m2/core/chess_position.dart';
+import 'package:chess_m2/core/chess_types.dart';
+import 'package:chess_m2/l10n/app_strings.dart';
+
+void main() {
+  test('all 10 requested languages have non-empty core UI strings', () {
+    const codes = ['hr', 'en', 'sr', 'de', 'fr', 'it', 'es', 'ru', 'cs', 'pl'];
+    expect(kSupportedLanguages.map((e) => e.code).toSet(), codes.toSet());
+
+    for (final c in codes) {
+      final s = AppStrings(c);
+      expect(s.navPlay, isNotEmpty);
+      expect(s.navAnalyze, isNotEmpty);
+      expect(s.navTraining, isNotEmpty);
+      expect(s.navHistory, isNotEmpty);
+      expect(s.navSettings, isNotEmpty);
+      expect(s.famousGames, isNotEmpty);
+      expect(s.book, isNotEmpty);
+      expect(s.newGame, isNotEmpty);
+    }
+
+    // Confirm Serbian Cyrillic really uses Cyrillic characters
+    final sr = AppStrings('sr');
+    expect(sr.navPlay, 'Играј');
+    expect(sr.navAnalyze, 'Анализа');
+    expect(sr.navSettings, 'Подешавања');
+  });
+
+  test('chained premoves validate cleanly against opponent replies', () {
+    final pos = ChessPosition.initial();
+    pos.makeMove(pos.parseUci('e2e4')!);
+    final premoves = <ChessMove>[
+      const ChessMove(from: 6, to: 21), // g1f3
+      const ChessMove(from: 5, to: 26), // f1c4
+    ];
+    // Opponent plays e7e5
+    pos.makeMove(pos.parseUci('e7e5')!);
+    final first = pos.parseUci(premoves.removeAt(0).toBoardUci);
+    expect(first, isNotNull);
+    pos.makeMove(first!);
+    // Opponent plays b8c6
+    pos.makeMove(pos.parseUci('b8c6')!);
+    final second = pos.parseUci(premoves.removeAt(0).toBoardUci);
+    expect(second, isNotNull);
+    pos.makeMove(second!);
+    expect(premoves, isEmpty);
+  });
+}

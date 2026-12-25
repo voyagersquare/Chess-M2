@@ -16,7 +16,7 @@ class HistoryScreen extends StatelessWidget {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         return ValueListenableBuilder<List<SavedGameRecord>>(
           valueListenable: storage.history,
           builder: (_, games, _) {

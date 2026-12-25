@@ -250,7 +250,7 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: _storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         final hr = settings.isCroatian;
         final mins = _timeLeftSec ~/ 60;
         final secs = _timeLeftSec % 60;

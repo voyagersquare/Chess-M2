@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../audio/sound_service.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../core/pgn_codec.dart';
+import '../../data/famous_games_loader.dart';
 import '../../data/opening_database_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/coach_analyzer.dart';
@@ -62,7 +64,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   String _initialFen = ChessPosition.startFen;
   bool _chess960 = false;
   List<PlayedMove> _moves = [];
-  int _plyIndex = -1; // -1 = initial position
+  int _plyIndex = -1;
   Side _orientation = Side.white;
   String _whiteName = 'White';
   String _blackName = 'Black';
@@ -162,7 +164,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     });
 
     try {
-      // Evaluate start + every move position using real Stockfish 19
       final evals = <EngineEvaluation>[];
       final startEv = await _sf.evaluatePosition(
         fen: _initialFen,
@@ -207,9 +208,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       });
       _evaluateCurrent();
     } catch (_) {
-      if (mounted) {
-        setState(() => _analyzingGame = false);
-      }
+      if (mounted) setState(() => _analyzingGame = false);
     }
   }
 
@@ -250,9 +249,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   void _stopAutoPlay() {
     _autoPlayTimer?.cancel();
     _autoPlayTimer = null;
-    if (mounted && _autoPlaying) {
-      setState(() => _autoPlaying = false);
-    }
+    if (mounted && _autoPlaying) setState(() => _autoPlaying = false);
   }
 
   void _onExploreMove(ChessMove move) {
@@ -274,6 +271,177 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       );
       _evaluateCurrent();
     } catch (_) {}
+  }
+
+  Future<void> _showFamousGamesSheet(AppStrings s) async {
+    final all = await FamousGamesLoader.instance.loadAll();
+    if (!mounted) return;
+    String query = '';
+    String colFilter = 'all';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final filtered = all.where((g) {
+            if (colFilter != 'all' && g.collection != colFilter) return false;
+            if (query.isEmpty) return true;
+            final q = query.toLowerCase();
+            return g.title.toLowerCase().contains(q) ||
+                g.white.toLowerCase().contains(q) ||
+                g.black.toLowerCase().contains(q) ||
+                g.eco.toLowerCase().contains(q) ||
+                g.year.contains(q);
+          }).toList();
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.78,
+            maxChildSize: 0.94,
+            minChildSize: 0.45,
+            builder: (_, scrollCtrl) => Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.border,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '🏆 ${s.famousGames} (${filtered.length})',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final c in const [
+                              ('all', 'All'),
+                              ('Immortal Classics', 'Classics'),
+                              ('Fischer 60', 'Fischer 60'),
+                              ('Mikhail Tal', 'Mikhail Tal'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(c.$2, style: const TextStyle(fontSize: 11.5)),
+                                  selected: colFilter == c.$1,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => setSheet(() => colFilter = c.$1),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        onChanged: (v) => setSheet(() => query = v),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'Morphy, Fischer, Tal, Kasparov, ECO...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          filled: true,
+                          fillColor: AppColors.surfaceHigh,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: AppColors.border),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, idx) {
+                      final g = filtered[idx];
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          leading: Container(
+                            width: 44,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceHigh,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Center(
+                              child: Text(
+                                g.result,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 11,
+                                  color: AppColors.gold,
+                                ),
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            g.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
+                          subtitle: Text(
+                            '${g.event}${g.year.isNotEmpty ? " · ${g.year}" : ""}${g.eco.isNotEmpty ? " · ${g.eco}" : ""}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                          ),
+                          onTap: () {
+                            try {
+                              final parsed = PgnCodec.parse(g.pgn);
+                              _stopAutoPlay();
+                              setState(() {
+                                _initialFen = parsed.initialFen;
+                                _chess960 = parsed.chess960;
+                                _moves = parsed.moves;
+                                _plyIndex = -1;
+                                _whiteName = g.white;
+                                _blackName = g.black;
+                                _result = g.result;
+                                _report = null;
+                                _highlightedLine = null;
+                              });
+                              Navigator.pop(ctx);
+                              _evaluateCurrent();
+                            } catch (e) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('PGN error: $e'), backgroundColor: AppColors.danger),
+                              );
+                            }
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _showImportDialog(AppStrings s) {
@@ -300,7 +468,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               final text = ctrl.text.trim();
               if (text.isEmpty) return;
               try {
-                // Detect FEN vs PGN
                 final isFen = !text.contains('[') &&
                     text.split('/').length == 8 &&
                     text.split(RegExp(r'\s+')).length >= 4;
@@ -377,7 +544,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: _storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         final pos = _currentPos;
         final lastMove = (_plyIndex >= 0 && _plyIndex < _moves.length)
             ? _moves[_plyIndex]
@@ -400,17 +567,36 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
         return SafeArea(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header bar
+              // Fixed Header with Famous Games button
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+                padding: const EdgeInsets.fromLTRB(12, 4, 4, 2),
                 child: Row(
                   children: [
-                    Text(
-                      s.navAnalyze,
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            s.navAnalyze,
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                          ),
+                          if (_moves.isNotEmpty)
+                            Text(
+                              '$_whiteName vs $_blackName ($_result)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 10.5, color: AppColors.textSecondary),
+                            ),
+                        ],
+                      ),
                     ),
-                    const Spacer(),
+                    IconButton(
+                      tooltip: s.famousGames,
+                      icon: const Icon(Icons.emoji_events_outlined, color: AppColors.gold, size: 21),
+                      onPressed: () => _showFamousGamesSheet(s),
+                    ),
                     IconButton(
                       tooltip: s.importFenPgn,
                       icon: const Icon(Icons.file_upload_outlined, size: 20),
@@ -456,6 +642,96 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   ],
                 ),
               ),
+              // Fixed Board + EvalBar + Replay Controls (NEVER scrolls away!)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    EvalBar(eval: _liveEval, orientation: _orientation, horizontal: true),
+                    const SizedBox(height: 3),
+                    LayoutBuilder(
+                      builder: (_, c) {
+                        final maxBoard = min(c.maxWidth, MediaQuery.of(context).size.height * 0.44);
+                        return Center(
+                          child: SizedBox(
+                            width: maxBoard,
+                            height: maxBoard,
+                            child: ChessBoardWidget(
+                              position: pos,
+                              orientation: _orientation,
+                              theme: BoardThemeConfig.byId(settings.boardThemeId),
+                              pieceStyle: PieceStyle.byId(settings.pieceStyleId),
+                              showCoords: settings.showCoords,
+                              showLegalMoves: settings.showLegalMoves,
+                              interactive: true,
+                              lastMoveFrom: lastMove?.move.from,
+                              lastMoveTo: lastMove?.move.to,
+                              lastMoveBadge: reviewItem?.classification,
+                              arrows: _buildArrows(settings),
+                              onMove: _onExploreMove,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.first_page_rounded),
+                            onPressed: _plyIndex >= 0 ? () => _stepTo(-1) : null,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            onPressed: _plyIndex >= 0 ? () => _stepTo(_plyIndex - 1) : null,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(_autoPlaying
+                                ? Icons.pause_circle_filled_rounded
+                                : Icons.play_circle_fill_rounded),
+                            color: AppColors.accentBright,
+                            onPressed: _moves.isNotEmpty ? _toggleAutoPlay : null,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            onPressed: _plyIndex < _moves.length - 1
+                                ? () => _stepTo(_plyIndex + 1)
+                                : null,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.last_page_rounded),
+                            onPressed: _plyIndex < _moves.length - 1
+                                ? () => _stepTo(_moves.length - 1)
+                                : null,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.screen_rotation_alt_rounded, size: 19),
+                            onPressed: () =>
+                                setState(() => _orientation = _orientation.opposite),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                ),
+              ),
+              // Scrollable analysis options panel
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -472,80 +748,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                         ),
                         const SizedBox(height: 6),
                       ],
-                      EvalBar(
-                        eval: _liveEval,
-                        orientation: _orientation,
-                        horizontal: true,
-                      ),
-                      const SizedBox(height: 4),
-                      ChessBoardWidget(
-                        position: pos,
-                        orientation: _orientation,
-                        theme: BoardThemeConfig.byId(settings.boardThemeId),
-                        pieceStyle: PieceStyle.byId(settings.pieceStyleId),
-                        showCoords: settings.showCoords,
-                        showLegalMoves: settings.showLegalMoves,
-                        interactive: true,
-                        lastMoveFrom: lastMove?.move.from,
-                        lastMoveTo: lastMove?.move.to,
-                        lastMoveBadge: reviewItem?.classification,
-                        arrows: _buildArrows(settings),
-                        onMove: _onExploreMove,
-                      ),
-                      const SizedBox(height: 6),
-                      // Replay controls row
-                      Container(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.first_page_rounded),
-                              onPressed: _plyIndex >= 0 ? () => _stepTo(-1) : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.chevron_left_rounded),
-                              onPressed: _plyIndex >= 0 ? () => _stepTo(_plyIndex - 1) : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: Icon(_autoPlaying
-                                  ? Icons.pause_circle_filled_rounded
-                                  : Icons.play_circle_fill_rounded),
-                              color: AppColors.accentBright,
-                              onPressed: _moves.isNotEmpty ? _toggleAutoPlay : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.chevron_right_rounded),
-                              onPressed: _plyIndex < _moves.length - 1
-                                  ? () => _stepTo(_plyIndex + 1)
-                                  : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.last_page_rounded),
-                              onPressed: _plyIndex < _moves.length - 1
-                                  ? () => _stepTo(_moves.length - 1)
-                                  : null,
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.screen_rotation_alt_rounded, size: 19),
-                              onPressed: () =>
-                                  setState(() => _orientation = _orientation.opposite),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
                       if (_moves.isNotEmpty) ...[
                         MoveListBar(
                           moves: _moves,
@@ -559,16 +761,24 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                           onSelectIndex: _stepTo,
                         ),
                         const SizedBox(height: 6),
+                      ] else ...[
+                        OutlinedButton.icon(
+                          onPressed: () => _showFamousGamesSheet(s),
+                          icon: const Icon(Icons.emoji_events_rounded, color: AppColors.gold, size: 18),
+                          label: Text(s.famousGames),
+                        ),
+                        const SizedBox(height: 6),
                       ],
-                      // Review button if not yet analyzed
-                      if (_moves.isNotEmpty && _report == null && !_analyzingGame)
+                      if (_moves.isNotEmpty && _report == null && !_analyzingGame) ...[
                         ElevatedButton.icon(
                           onPressed: _runFullGameReview,
                           icon: const Icon(Icons.auto_graph_rounded),
                           label: Text(s.runReview),
                         ),
+                        const SizedBox(height: 6),
+                      ],
                       if (_report != null) ...[
-                        _AccuracyCard(report: _report!, hr: settings.isCroatian),
+                        _AccuracyCard(report: _report!, s: s),
                         const SizedBox(height: 6),
                         EvalChart(
                           evalsCp: evalHistory,
@@ -600,8 +810,8 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                                 .toList(),
                           ),
                         ],
+                        const SizedBox(height: 6),
                       ],
-                      const SizedBox(height: 6),
                       CoachBanner(insight: insight, hr: settings.isCroatian),
                       const SizedBox(height: 6),
                       MultiPvPanel(
@@ -636,12 +846,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
 class _AccuracyCard extends StatelessWidget {
   final GameReviewReport report;
-  final bool hr;
-  const _AccuracyCard({required this.report, required this.hr});
+  final AppStrings s;
+  const _AccuracyCard({required this.report, required this.s});
 
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings(hr);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(

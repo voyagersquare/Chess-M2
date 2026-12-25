@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../audio/sound_service.dart';
 
 class AppSettings {
-  final bool isCroatian;
+  final String langCode; // hr, en, sr, de, fr, it, es, ru, cs, pl
   final String boardThemeId;
   final String pieceStyleId;
   final bool showCoords;
@@ -17,8 +17,10 @@ class AppSettings {
   final int sfThreads;
   final int sfHashMb;
 
+  bool get isCroatian => langCode == 'hr';
+
   const AppSettings({
-    this.isCroatian = true,
+    this.langCode = 'hr',
     this.boardThemeId = 'tournament_green',
     this.pieceStyleId = 'cburnett',
     this.showCoords = true,
@@ -33,6 +35,7 @@ class AppSettings {
   });
 
   AppSettings copyWith({
+    String? langCode,
     bool? isCroatian,
     String? boardThemeId,
     String? pieceStyleId,
@@ -47,7 +50,7 @@ class AppSettings {
     int? sfHashMb,
   }) =>
       AppSettings(
-        isCroatian: isCroatian ?? this.isCroatian,
+        langCode: langCode ?? (isCroatian == null ? this.langCode : (isCroatian ? 'hr' : 'en')),
         boardThemeId: boardThemeId ?? this.boardThemeId,
         pieceStyleId: pieceStyleId ?? this.pieceStyleId,
         showCoords: showCoords ?? this.showCoords,
@@ -62,6 +65,7 @@ class AppSettings {
       );
 
   Map<String, dynamic> toJson() => {
+        'langCode': langCode,
         'isCroatian': isCroatian,
         'boardThemeId': boardThemeId,
         'pieceStyleId': pieceStyleId,
@@ -77,7 +81,8 @@ class AppSettings {
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
-        isCroatian: j['isCroatian'] as bool? ?? true,
+        langCode: j['langCode'] as String? ??
+            ((j['isCroatian'] as bool? ?? true) ? 'hr' : 'en'),
         boardThemeId: j['boardThemeId'] as String? ?? 'tournament_green',
         pieceStyleId: j['pieceStyleId'] as String? ?? 'cburnett',
         showCoords: j['showCoords'] as bool? ?? true,

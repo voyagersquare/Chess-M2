@@ -157,6 +157,10 @@ class OpeningDatabaseService {
         allEcoOpenings.add(info);
         _ecoByMovePrefix[tokens.join(' ')] = info;
       }
+      // Sort all 3,865 openings alphabetically by name (A -> Z)
+      allEcoOpenings.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
     } catch (_) {}
     _loaded = true;
   }

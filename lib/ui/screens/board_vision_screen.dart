@@ -92,7 +92,7 @@ class _BoardVisionScreenState extends State<BoardVisionScreen> {
     return ValueListenableBuilder<AppSettings>(
       valueListenable: _storage.settings,
       builder: (_, settings, _) {
-        final s = AppStrings(settings.isCroatian);
+        final s = AppStrings(settings.langCode);
         final hr = settings.isCroatian;
         final acc = _attempts == 0 ? 100 : (_hits * 100 / _attempts).round();
         final best = _durationSec == 30
