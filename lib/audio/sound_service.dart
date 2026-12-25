@@ -164,7 +164,7 @@ class SoundService {
     } catch (_) {}
   }
 
-  Future<void> shareText(String text, {String title = 'Chess M2 PGN'}) async {
+  Future<void> shareText(String text, {String title = 'Chess trAIner PGN'}) async {
     try {
       await _channel.invokeMethod('shareText', {'text': text, 'title': title});
     } catch (_) {

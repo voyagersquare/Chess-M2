@@ -145,7 +145,7 @@ class HistoryScreen extends StatelessWidget {
                                           SnackBar(content: Text(s.savedToBuffer)),
                                         );
                                       } else if (action == 'share') {
-                                        SoundService.instance.shareText(g.pgn, title: 'Chess M2 PGN');
+                                        SoundService.instance.shareText(g.pgn, title: 'Chess trAIner PGN');
                                       } else if (action == 'delete') {
                                         storage.deleteGame(g.id);
                                       }

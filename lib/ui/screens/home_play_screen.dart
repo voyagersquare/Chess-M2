@@ -997,6 +997,24 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     bool maxMode = _targetElo == null;
     double eloVal = (_targetElo ?? 2000).toDouble().clamp(400, 3190);
     _TimeControl tc = _timeControl;
+    final st0 = _storage.settings.value;
+    bool useCustomTc = !_kTimeControls.any((t) => t.label == tc.label);
+    int customMin = st0.customTimeMin;
+    int customSec = st0.customTimeSec;
+    int customInc = st0.customIncSec;
+
+    String formatCustomLabel(int m, int sec, int inc) {
+      final base = sec > 0 ? '$m:${sec.toString().padLeft(2, '0')}' : '$m';
+      return '$base+$inc';
+    }
+
+    _TimeControl buildCustomTc(int m, int sec, int inc) {
+      final totalMs = (m * 60 + sec) * 1000;
+      if (totalMs <= 0) {
+        return _TimeControl(formatCustomLabel(0, 10, inc), 10000, inc * 1000);
+      }
+      return _TimeControl(formatCustomLabel(m, sec, inc), totalMs, inc * 1000);
+    }
 
     showModalBottomSheet<void>(
       context: context,
@@ -1131,19 +1149,126 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: _kTimeControls.map((t) {
-                      final sel = t.label == tc.label;
-                      return ChoiceChip(
-                        label: Text(t.label == '∞' ? s.unlimited : t.label),
-                        selected: sel,
-                        onSelected: (_) => setSheet(() => tc = t),
-                      );
-                    }).toList(),
+                    children: [
+                      ..._kTimeControls.map((t) {
+                        final sel = !useCustomTc && t.label == tc.label;
+                        return ChoiceChip(
+                          label: Text(t.label == '∞' ? s.unlimited : t.label),
+                          selected: sel,
+                          onSelected: (_) => setSheet(() {
+                            useCustomTc = false;
+                            tc = t;
+                          }),
+                        );
+                      }),
+                      ChoiceChip(
+                        avatar: const Icon(Icons.edit_outlined, size: 15),
+                        label: Text(s.hr ? 'Ručno' : 'Custom'),
+                        selected: useCustomTc,
+                        onSelected: (_) => setSheet(() {
+                          useCustomTc = true;
+                          tc = buildCustomTc(customMin, customSec, customInc);
+                        }),
+                      ),
+                    ],
                   ),
+                  if (useCustomTc) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                      decoration: depthDecoration(
+                        radius: 13,
+                        borderColor: AppColors.accent.withValues(alpha: 0.45),
+                        elevation: 0.7,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                s.hr ? 'Ručna vremenska kontrola' : 'Manual Time Control',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: AppColors.accentBright,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppColors.accent.withValues(alpha: 0.22),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                      color: AppColors.accentBright.withValues(alpha: 0.5)),
+                                ),
+                                child: Text(
+                                  tc.label,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 12.5,
+                                    color: AppColors.accentBright,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          // Minutes
+                          _CustomTimeRow(
+                            label: s.hr ? 'Minute' : 'Minutes',
+                            value: customMin,
+                            min: 0,
+                            max: 180,
+                            unit: 'min',
+                            onChanged: (v) => setSheet(() {
+                              customMin = v;
+                              tc = buildCustomTc(customMin, customSec, customInc);
+                            }),
+                          ),
+                          const SizedBox(height: 4),
+                          // Seconds
+                          _CustomTimeRow(
+                            label: s.hr ? 'Sekunde' : 'Seconds',
+                            value: customSec,
+                            min: 0,
+                            max: 59,
+                            unit: 's',
+                            onChanged: (v) => setSheet(() {
+                              customSec = v;
+                              tc = buildCustomTc(customMin, customSec, customInc);
+                            }),
+                          ),
+                          const SizedBox(height: 4),
+                          // Increment
+                          _CustomTimeRow(
+                            label: s.hr ? 'Dodatak po potezu' : 'Increment / move',
+                            value: customInc,
+                            min: 0,
+                            max: 180,
+                            unit: 's',
+                            onChanged: (v) => setSheet(() {
+                              customInc = v;
+                              tc = buildCustomTc(customMin, customSec, customInc);
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   ElevatedButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
+                      if (useCustomTc) {
+                        tc = buildCustomTc(customMin, customSec, customInc);
+                        _storage.updateSettings(_storage.settings.value.copyWith(
+                          customTimeMin: customMin,
+                          customTimeSec: customSec,
+                          customIncSec: customInc,
+                        ));
+                      }
                       final side = colorChoice == 0
                           ? Side.white
                           : (colorChoice == 1
@@ -1545,17 +1670,21 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                 children: [
                   // Fixed Top Header
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 2),
+                    padding: const EdgeInsets.fromLTRB(10, 4, 6, 2),
                     child: Row(
                       children: [
-                        const Icon(Icons.shield_moon_rounded,
-                            size: 18, color: AppColors.accentBright),
-                        const SizedBox(width: 6),
-                        const Text(
-                          'Chess M2',
-                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image.asset(
+                            'assets/images/chess_trainer_emblem.jpg',
+                            width: 22,
+                            height: 22,
+                            fit: BoxFit.cover,
+                          ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
+                        brandTitleText(fontSize: 14.5, letterSpacing: 0.1),
+                        const SizedBox(width: 6),
                         InkWell(
                           borderRadius: BorderRadius.circular(6),
                           onTap: _showEngineDiagnosticsDialog,
@@ -1730,12 +1859,25 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                       ),
                     ),
                   ),
-                  // Fixed Bottom Action Bar
+                  // Fixed 3D Bottom Action Bar
                   Container(
-                    padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                    decoration: const BoxDecoration(
-                      color: AppColors.surface,
-                      border: Border(top: BorderSide(color: AppColors.border)),
+                    padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [AppColors.surfaceTop, AppColors.surface],
+                      ),
+                      border: const Border(
+                        top: BorderSide(color: AppColors.border, width: 1.2),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          offset: const Offset(0, -3),
+                          blurRadius: 10,
+                        ),
+                      ],
                     ),
                     child: _buildBoardActions(settings),
                   ),
@@ -1817,6 +1959,126 @@ class _ActionIcon extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CustomTimeRow extends StatelessWidget {
+  final String label;
+  final int value;
+  final int min;
+  final int max;
+  final String unit;
+  final ValueChanged<int> onChanged;
+
+  const _CustomTimeRow({
+    required this.label,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.unit,
+    required this.onChanged,
+  });
+
+  Future<void> _editExact(BuildContext context) async {
+    final ctrl = TextEditingController(text: '$value');
+    final res = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(label),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            suffixText: unit,
+            filled: true,
+            fillColor: AppColors.surfaceHigh,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onSubmitted: (txt) {
+            final parsed = int.tryParse(txt.trim());
+            Navigator.pop(ctx, parsed?.clamp(min, max));
+          },
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final parsed = int.tryParse(ctrl.text.trim());
+              Navigator.pop(ctx, parsed?.clamp(min, max));
+            },
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    if (res != null) onChanged(res);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+              onPressed: value > min ? () => onChanged(value - 1) : null,
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _editExact(context),
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 52),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.bg.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  '$value $unit',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+              onPressed: value < max ? () => onChanged(value + 1) : null,
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+          ),
+          child: Slider(
+            value: value.toDouble().clamp(min.toDouble(), max.toDouble()),
+            min: min.toDouble(),
+            max: max.toDouble(),
+            divisions: max - min,
+            onChanged: (v) => onChanged(v.round()),
+          ),
+        ),
+      ],
     );
   }
 }

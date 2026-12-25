@@ -1,7 +1,7 @@
 name: chess_m2
-description: "Chess M2 - Offline Chess, Coaching & Analysis powered by Stockfish 19"
+description: "Chess trAIner - 3D Offline Chess, Coaching & Analysis powered by Stockfish 19"
 publish_to: 'none'
-version: 1.3.1+5
+version: 1.4.0+6
 
 environment:
   sdk: ^3.14.0
@@ -28,5 +28,21 @@ flutter:
     - assets/books/
     - assets/puzzles/
     - assets/games/
+    - assets/images/
+  fonts:
+    - family: Exo2
+      fonts:
+        - asset: assets/fonts/Exo2-400.ttf
+          weight: 400
+        - asset: assets/fonts/Exo2-500.ttf
+          weight: 500
+        - asset: assets/fonts/Exo2-600.ttf
+          weight: 600
+        - asset: assets/fonts/Exo2-700.ttf
+          weight: 700
+        - asset: assets/fonts/Exo2-800.ttf
+          weight: 800
+        - asset: assets/fonts/Exo2-900.ttf
+          weight: 900
 
 

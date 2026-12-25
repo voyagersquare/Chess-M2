@@ -49,7 +49,7 @@ class _ChessM2AppState extends State<ChessM2App> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Chess M2',
+      title: 'Chess trAIner',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: _showSplash

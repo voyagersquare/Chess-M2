@@ -109,7 +109,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "shareText" -> {
                         val text = call.argument<String>("text") ?: ""
-                        val title = call.argument<String>("title") ?: "Chess M2 PGN"
+                        val title = call.argument<String>("title") ?: "Chess trAIner PGN"
                         try {
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND

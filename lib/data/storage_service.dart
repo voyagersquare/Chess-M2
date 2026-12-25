@@ -18,6 +18,9 @@ class AppSettings {
   final bool accessibilityMode;
   final int sfThreads;
   final int sfHashMb;
+  final int customTimeMin;
+  final int customTimeSec;
+  final int customIncSec;
 
   bool get isCroatian => langCode == 'hr';
 
@@ -36,6 +39,9 @@ class AppSettings {
     this.accessibilityMode = false,
     this.sfThreads = 2,
     this.sfHashMb = 32,
+    this.customTimeMin = 10,
+    this.customTimeSec = 0,
+    this.customIncSec = 5,
   });
 
   AppSettings copyWith({
@@ -54,6 +60,9 @@ class AppSettings {
     bool? accessibilityMode,
     int? sfThreads,
     int? sfHashMb,
+    int? customTimeMin,
+    int? customTimeSec,
+    int? customIncSec,
   }) =>
       AppSettings(
         langCode: langCode ?? (isCroatian == null ? this.langCode : (isCroatian ? 'hr' : 'en')),
@@ -70,6 +79,9 @@ class AppSettings {
         accessibilityMode: accessibilityMode ?? this.accessibilityMode,
         sfThreads: sfThreads ?? this.sfThreads,
         sfHashMb: sfHashMb ?? this.sfHashMb,
+        customTimeMin: customTimeMin ?? this.customTimeMin,
+        customTimeSec: customTimeSec ?? this.customTimeSec,
+        customIncSec: customIncSec ?? this.customIncSec,
       );
 
   Map<String, dynamic> toJson() => {
@@ -88,6 +100,9 @@ class AppSettings {
         'accessibilityMode': accessibilityMode,
         'sfThreads': sfThreads,
         'sfHashMb': sfHashMb,
+        'customTimeMin': customTimeMin,
+        'customTimeSec': customTimeSec,
+        'customIncSec': customIncSec,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -106,6 +121,9 @@ class AppSettings {
         accessibilityMode: j['accessibilityMode'] as bool? ?? false,
         sfThreads: (j['sfThreads'] as int? ?? 2).clamp(1, 4),
         sfHashMb: (j['sfHashMb'] as int? ?? 32).clamp(16, 128),
+        customTimeMin: (j['customTimeMin'] as int? ?? 10).clamp(0, 180),
+        customTimeSec: (j['customTimeSec'] as int? ?? 0).clamp(0, 59),
+        customIncSec: (j['customIncSec'] as int? ?? 5).clamp(0, 180),
       );
 }
 

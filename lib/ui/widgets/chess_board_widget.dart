@@ -331,7 +331,43 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
 
     return AspectRatio(
       aspectRatio: 1,
-      child: LayoutBuilder(
+      child: Container(
+        padding: const EdgeInsets.all(4.5),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF3E4C56),
+              Color(0xFF1F272E),
+              Color(0xFF10161B),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: const Color(0xFF566875).withValues(alpha: 0.72),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.72),
+              offset: const Offset(0, 8),
+              blurRadius: 18,
+              spreadRadius: 1,
+            ),
+            BoxShadow(
+              color: Colors.white.withValues(alpha: 0.08),
+              offset: const Offset(0, -1),
+              blurRadius: 2,
+            ),
+          ],
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: Colors.black.withValues(alpha: 0.65), width: 1),
+          ),
+          child: LayoutBuilder(
         builder: (ctx, constraints) {
           final boardSize = min(constraints.maxWidth, constraints.maxHeight);
           final sqSize = boardSize / 8;
@@ -485,10 +521,23 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                   button: true,
                                   child: Container(
                                   decoration: BoxDecoration(
-                                    color: bg,
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color.alphaBlend(
+                                          Colors.white.withValues(alpha: isLight ? 0.08 : 0.06),
+                                          bg,
+                                        ),
+                                        Color.alphaBlend(
+                                          Colors.black.withValues(alpha: 0.09),
+                                          bg,
+                                        ),
+                                      ],
+                                    ),
                                     border: isHover
                                         ? Border.all(
-                                            color: Colors.white.withValues(alpha: 0.75),
+                                            color: Colors.white.withValues(alpha: 0.78),
                                             width: 2.2,
                                           )
                                         : null,
@@ -551,9 +600,25 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                                       piece.side != widget.orientation
                                                   ? pi
                                                   : 0,
-                                              child: SvgPicture.asset(
-                                                'assets/pieces/${widget.pieceStyle.folder}/${piece.code}.svg',
-                                                fit: BoxFit.contain,
+                                              child: Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  Transform.translate(
+                                                    offset: Offset(sqSize * 0.032, sqSize * 0.055),
+                                                    child: SvgPicture.asset(
+                                                      'assets/pieces/${widget.pieceStyle.folder}/${piece.code}.svg',
+                                                      fit: BoxFit.contain,
+                                                      colorFilter: ColorFilter.mode(
+                                                        Colors.black.withValues(alpha: 0.34),
+                                                        BlendMode.srcIn,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  SvgPicture.asset(
+                                                    'assets/pieces/${widget.pieceStyle.folder}/${piece.code}.svg',
+                                                    fit: BoxFit.contain,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
@@ -652,9 +717,25 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                           width: dragSize,
                           height: dragSize,
                           child: IgnorePointer(
-                            child: SvgPicture.asset(
-                              'assets/pieces/${widget.pieceStyle.folder}/${p.code}.svg',
-                              fit: BoxFit.contain,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Transform.translate(
+                                  offset: Offset(sqSize * 0.08, sqSize * 0.14),
+                                  child: SvgPicture.asset(
+                                    'assets/pieces/${widget.pieceStyle.folder}/${p.code}.svg',
+                                    fit: BoxFit.contain,
+                                    colorFilter: ColorFilter.mode(
+                                      Colors.black.withValues(alpha: 0.38),
+                                      BlendMode.srcIn,
+                                    ),
+                                  ),
+                                ),
+                                SvgPicture.asset(
+                                  'assets/pieces/${widget.pieceStyle.folder}/${p.code}.svg',
+                                  fit: BoxFit.contain,
+                                ),
+                              ],
                             ),
                           ),
                         );
@@ -665,6 +746,8 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
             ),
           );
         },
+          ),
+        ),
       ),
     );
   }

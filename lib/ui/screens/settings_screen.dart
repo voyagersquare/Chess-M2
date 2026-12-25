@@ -480,8 +480,16 @@ class SettingsScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.shield_moon_rounded, color: AppColors.accentBright),
-                      title: const Text('Chess M2 · v1.0.0'),
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.asset(
+                          'assets/images/chess_trainer_emblem.jpg',
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      title: const Text('Chess trAIner · v1.4.0'),
                       subtitle: Text(hr
                           ? '100% besplatno · Bez oglasa · Bez računa · Offline prvo'
                           : '100% free · No ads · No account · Offline first'),

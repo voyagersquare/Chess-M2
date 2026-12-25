@@ -48,32 +48,46 @@ class PlayerBar extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isTurn ? AppColors.accent.withValues(alpha: 0.7) : AppColors.border,
-          width: isTurn ? 1.3 : 1,
-        ),
+      decoration: depthDecoration(
+        topColor: isTurn ? const Color(0xFF23302A) : AppColors.surfaceTop,
+        bottomColor: AppColors.surface,
+        borderColor: isTurn ? AppColors.accentBright.withValues(alpha: 0.72) : AppColors.border,
+        borderWidth: isTurn ? 1.35 : 1.0,
+        radius: 12,
+        glowColor: isTurn ? AppColors.accent : null,
+        elevation: isTurn ? 0.9 : 0.6,
       ),
       child: Row(
         children: [
           Container(
-            width: 30,
-            height: 30,
+            width: 31,
+            height: 31,
             decoration: BoxDecoration(
-              color: side == Side.white
-                  ? const Color(0xFFECEFE9)
-                  : const Color(0xFF2B3135),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.border),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: side == Side.white
+                    ? const [Color(0xFFFFFFFF), Color(0xFFD0D8D2)]
+                    : const [Color(0xFF3E4952), Color(0xFF1F262B)],
+              ),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: side == Side.white ? Colors.white70 : AppColors.border,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  offset: const Offset(0, 2),
+                  blurRadius: 4,
+                ),
+              ],
             ),
             child: Center(
               child: Icon(
                 isEngine ? Icons.memory_rounded : Icons.person_rounded,
                 size: 18,
                 color: side == Side.white
-                    ? const Color(0xFF1F2428)
+                    ? const Color(0xFF1A2024)
                     : AppColors.textPrimary,
               ),
             ),
@@ -93,7 +107,7 @@ class PlayerBar extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                           color: AppColors.textPrimary,
                         ),
                       ),
@@ -102,8 +116,9 @@ class PlayerBar extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                       decoration: BoxDecoration(
-                        color: AppColors.surfaceHigh,
+                        color: AppColors.bg.withValues(alpha: 0.65),
                         borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: AppColors.border.withValues(alpha: 0.7)),
                       ),
                       child: Text(
                         subtitle,
@@ -171,21 +186,38 @@ class PlayerBar extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: isTurn
-                    ? (lowTime
-                        ? AppColors.danger
-                        : const Color(0xFFF0F2EE))
-                    : AppColors.surfaceHigh,
-                borderRadius: BorderRadius.circular(8),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: isTurn
+                      ? (lowTime
+                          ? const [Color(0xFFFF6D66), AppColors.danger]
+                          : const [Color(0xFFFFFFFF), Color(0xFFDDE3DE)])
+                      : const [Color(0xFF141A1F), Color(0xFF1E262E)],
+                ),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: isTurn
+                      ? (lowTime ? const Color(0xFFFF9B96) : Colors.white)
+                      : AppColors.border,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: (isTurn && lowTime ? AppColors.danger : Colors.black)
+                        .withValues(alpha: 0.45),
+                    offset: const Offset(0, 2),
+                    blurRadius: 5,
+                  ),
+                ],
               ),
               child: Text(
                 _formatClock(clockMs!),
                 style: TextStyle(
                   fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w900,
                   fontFeatures: const [FontFeature.tabularFigures()],
                   color: isTurn
-                      ? (lowTime ? Colors.white : const Color(0xFF14181A))
+                      ? (lowTime ? Colors.white : const Color(0xFF11161A))
                       : AppColors.textSecondary,
                 ),
               ),

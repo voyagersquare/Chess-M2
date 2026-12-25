@@ -932,7 +932,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                           }
                         } else if (v == 'pgn') {
                           final pgn = _buildCurrentPgn();
-                          await SoundService.instance.shareText(pgn, title: 'Chess M2 PGN');
+                          await SoundService.instance.shareText(pgn, title: 'Chess trAIner PGN');
                         } else if (v == 'play') {
                           widget.onPlayFromHere(pos.fen, _chess960);
                         }

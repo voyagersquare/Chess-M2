@@ -26,7 +26,7 @@ class PgnCodec {
     required String result,
     String initialFen = ChessPosition.startFen,
     bool chess960 = false,
-    String event = 'Chess M2 Game',
+    String event = 'Chess trAIner Game',
     String site = 'Android (Stockfish 19)',
     DateTime? date,
     Map<int, String>? evalCommentsByPly,

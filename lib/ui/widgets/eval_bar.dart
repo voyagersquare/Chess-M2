@@ -2,8 +2,9 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 import '../../core/chess_types.dart';
 import '../../engine/engine_models.dart';
+import '../../theme/app_theme.dart';
 
-/// Smooth real-time evaluation bar (vertical for split layout or horizontal for compact portrait).
+/// Smooth real-time 3D glossy evaluation bar (vertical for landscape or horizontal for portrait).
 class EvalBar extends StatelessWidget {
   final EngineEvaluation? eval;
   final Side orientation;
@@ -23,7 +24,6 @@ class EvalBar extends StatelessWidget {
       return mate > 0 ? 1.0 : 0.0;
     }
     final cp = (eval!.scoreCp ?? 0).clamp(-1200, 1200);
-    // Smooth sigmoid matching Lichess eval bar feel
     final win = 1.0 / (1.0 + exp(-0.00368208 * cp));
     return win.clamp(0.03, 0.97);
   }
@@ -35,10 +35,21 @@ class EvalBar extends StatelessWidget {
     final whiteLeading = (eval?.normalizedCp ?? 0) >= 0;
 
     if (horizontal) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(5),
-        child: SizedBox(
-          height: 18,
+      return Container(
+        height: 20,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: AppColors.border, width: 1),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.48),
+              offset: const Offset(0, 2),
+              blurRadius: 5,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
           child: Stack(
             children: [
               Row(
@@ -48,7 +59,13 @@ class EvalBar extends StatelessWidget {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeOutCubic,
-                      color: const Color(0xFFF0F2EE),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFFFFFFFF), Color(0xFFDDE3DE)],
+                        ),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -56,14 +73,39 @@ class EvalBar extends StatelessWidget {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeOutCubic,
-                      color: const Color(0xFF282D30),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF39424A), Color(0xFF191E22)],
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
+              // Subtle 3D glass sheen across top half
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 7,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white.withValues(alpha: 0.25),
+                        Colors.white.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               Positioned.fill(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
                   child: Align(
                     alignment:
                         whiteLeading ? Alignment.centerLeft : Alignment.centerRight,
@@ -71,10 +113,10 @@ class EvalBar extends StatelessWidget {
                       scoreText,
                       style: TextStyle(
                         fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w900,
                         color: whiteLeading
-                            ? const Color(0xFF1A1F22)
-                            : const Color(0xFFF1F5F4),
+                            ? const Color(0xFF14181C)
+                            : const Color(0xFFF4F7F6),
                       ),
                     ),
                   ),
@@ -86,35 +128,78 @@ class EvalBar extends StatelessWidget {
       );
     }
 
-    // Vertical eval bar (for landscape split layout)
+    // Vertical 3D eval bar (landscape)
     final topFlex = orientation == Side.white
         ? max(1, ((1 - whitePct) * 1000).round())
         : max(1, (whitePct * 1000).round());
     final bottomFlex = 1002 - topFlex;
-    final topColor = orientation == Side.white
-        ? const Color(0xFF282D30)
-        : const Color(0xFFF0F2EE);
-    final bottomColor = orientation == Side.white
-        ? const Color(0xFFF0F2EE)
-        : const Color(0xFF282D30);
+    final topGrad = orientation == Side.white
+        ? const [Color(0xFF39424A), Color(0xFF191E22)]
+        : const [Color(0xFFFFFFFF), Color(0xFFDDE3DE)];
+    final bottomGrad = orientation == Side.white
+        ? const [Color(0xFFFFFFFF), Color(0xFFDDE3DE)]
+        : const [Color(0xFF39424A), Color(0xFF191E22)];
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(5),
-      child: SizedBox(
-        width: 24,
+    return Container(
+      width: 26,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: AppColors.border, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.48),
+            offset: const Offset(2, 2),
+            blurRadius: 6,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
         child: Stack(
           children: [
             Column(
               children: [
                 Expanded(
                   flex: topFlex,
-                  child: Container(color: topColor),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: topGrad,
+                      ),
+                    ),
+                  ),
                 ),
                 Expanded(
                   flex: bottomFlex,
-                  child: Container(color: bottomColor),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: bottomGrad,
+                      ),
+                    ),
+                  ),
                 ),
               ],
+            ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 8,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.white.withValues(alpha: 0.22),
+                      Colors.white.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
             ),
             Positioned(
               left: 0,
@@ -130,8 +215,8 @@ class EvalBar extends StatelessWidget {
                             scoreText,
                             style: const TextStyle(
                               fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF1A1F22),
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF14181C),
                             ),
                           ),
                         ),
@@ -153,8 +238,8 @@ class EvalBar extends StatelessWidget {
                         scoreText,
                         style: const TextStyle(
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFF1F5F4),
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFF4F7F6),
                         ),
                       ),
                     ),
