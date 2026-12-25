@@ -1,0 +1,351 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../data/storage_service.dart';
+import '../../engine/engine_models.dart';
+import '../../engine/stockfish_service.dart';
+import '../../l10n/app_strings.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/board_themes.dart';
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  void _showLicense(BuildContext context) async {
+    String text = '';
+    try {
+      text = await rootBundle.loadString('assets/licenses/STOCKFISH_GPL3.txt');
+    } catch (_) {
+      text = 'Stockfish 19 — GNU General Public License v3.0\nhttps://github.com/official-stockfish/Stockfish';
+    }
+    if (!context.mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Stockfish 19 (GPL-3.0)'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 340,
+          child: SingleChildScrollView(
+            child: Text(text, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final storage = StorageService.instance;
+    final sf = StockfishService.instance;
+
+    return ValueListenableBuilder<AppSettings>(
+      valueListenable: storage.settings,
+      builder: (_, settings, _) {
+        final s = AppStrings(settings.isCroatian);
+        final hr = settings.isCroatian;
+
+        return SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(14),
+            children: [
+              Text(s.navSettings,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+
+              // 1. Live Stockfish 19 Diagnostics Card
+              Text(s.engineSection,
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.accentBright)),
+              const SizedBox(height: 6),
+              ValueListenableBuilder<EngineStatus>(
+                valueListenable: sf.status,
+                builder: (_, st, _) {
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                st.usingFallback ? Icons.info_outline : Icons.verified_rounded,
+                                color: st.usingFallback ? AppColors.warning : AppColors.accentBright,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  st.engineName,
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (st.running ? AppColors.accent : AppColors.warning)
+                                      .withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  st.usingFallback
+                                      ? 'FALLBACK'
+                                      : (st.running ? 'ACTIVE' : 'STANDBY'),
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: st.running ? AppColors.accentBright : AppColors.warning,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'SFNNv16 NNUE · ABI: ${st.primaryAbi} · Cores: ${st.cpuCores}'
+                            '${st.androidVersion.isNotEmpty ? ' · Android ${st.androidVersion}' : ''}'
+                            '${st.deviceModel.isNotEmpty ? '\n${st.deviceModel}' : ''}',
+                            style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary, height: 1.4),
+                          ),
+                          const Divider(height: 18),
+                          Row(
+                            children: [
+                              Expanded(child: Text('${s.threads}: ${settings.sfThreads}')),
+                              SegmentedButton<int>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(value: 1, label: Text('1')),
+                                  ButtonSegment(value: 2, label: Text('2')),
+                                  ButtonSegment(value: 3, label: Text('3')),
+                                  ButtonSegment(value: 4, label: Text('4')),
+                                ],
+                                selected: {settings.sfThreads},
+                                onSelectionChanged: (v) async {
+                                  await storage.updateSettings(settings.copyWith(sfThreads: v.first));
+                                  await sf.configure(threads: v.first);
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(child: Text('${s.hashSize}: ${settings.sfHashMb}')),
+                              SegmentedButton<int>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(value: 16, label: Text('16')),
+                                  ButtonSegment(value: 32, label: Text('32')),
+                                  ButtonSegment(value: 64, label: Text('64')),
+                                  ButtonSegment(value: 128, label: Text('128')),
+                                ],
+                                selected: {settings.sfHashMb},
+                                onSelectionChanged: (v) async {
+                                  await storage.updateSettings(settings.copyWith(sfHashMb: v.first));
+                                  await sf.configure(hashMb: v.first);
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // 2. Appearance & Board Themes
+              Text(s.appearanceSection,
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.accentBright)),
+              const SizedBox(height: 6),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.boardTheme, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: BoardThemeConfig.all.map((t) {
+                          final sel = settings.boardThemeId == t.id;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => storage.updateSettings(settings.copyWith(boardThemeId: t.id)),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: sel ? AppColors.accent.withValues(alpha: 0.2) : AppColors.surfaceHigh,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: sel ? AppColors.accentBright : AppColors.border,
+                                  width: sel ? 1.5 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(3),
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: Column(
+                                        children: [
+                                          Expanded(
+                                            child: Row(children: [
+                                              Expanded(child: Container(color: t.light)),
+                                              Expanded(child: Container(color: t.dark)),
+                                            ]),
+                                          ),
+                                          Expanded(
+                                            child: Row(children: [
+                                              Expanded(child: Container(color: t.dark)),
+                                              Expanded(child: Container(color: t.light)),
+                                            ]),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(t.label(hr), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const Divider(height: 20),
+                      Text(s.pieceStyle, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      SegmentedButton<String>(
+                        segments: [
+                          ButtonSegment(value: 'cburnett', label: Text(PieceStyle.cburnett.label(hr))),
+                          ButtonSegment(value: 'merida', label: Text(PieceStyle.merida.label(hr))),
+                        ],
+                        selected: {settings.pieceStyleId},
+                        onSelectionChanged: (v) =>
+                            storage.updateSettings(settings.copyWith(pieceStyleId: v.first)),
+                      ),
+                      const Divider(height: 20),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.showCoords),
+                        value: settings.showCoords,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(showCoords: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.showLegal),
+                        value: settings.showLegalMoves,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(showLegalMoves: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.showArrows),
+                        value: settings.showArrows,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(showArrows: v)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 3. Gameplay, Coach, Audio & Language
+              Text(s.gameplaySection,
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.accentBright)),
+              const SizedBox(height: 6),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.liveCoach),
+                        value: settings.liveCoach,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(liveCoach: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.showMultiPv),
+                        value: settings.showMultiPv,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(showMultiPv: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.soundEffects),
+                        value: settings.soundEnabled,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(soundEnabled: v)),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.haptics),
+                        value: settings.hapticsEnabled,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(hapticsEnabled: v)),
+                      ),
+                      const Divider(height: 12),
+                      Row(
+                        children: [
+                          Expanded(child: Text(s.language)),
+                          SegmentedButton<bool>(
+                            segments: const [
+                              ButtonSegment(value: true, label: Text('HR')),
+                              ButtonSegment(value: false, label: Text('EN')),
+                            ],
+                            selected: {settings.isCroatian},
+                            onSelectionChanged: (v) =>
+                                storage.updateSettings(settings.copyWith(isCroatian: v.first)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 4. About & GPL-3.0 Attribution
+              Text(s.aboutSection,
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.accentBright)),
+              const SizedBox(height: 6),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.shield_moon_rounded, color: AppColors.accentBright),
+                      title: const Text('Chess M2 · v1.0.0'),
+                      subtitle: Text(hr
+                          ? '100% besplatno · Bez oglasa · Bez računa · Offline prvo'
+                          : '100% free · No ads · No account · Offline first'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.gavel_rounded, color: AppColors.gold),
+                      title: const Text('Stockfish 19 (GPL-3.0)'),
+                      subtitle: Text(hr
+                          ? 'Službeni Stockfish 19 univerzalni ARM64 motor (SFNNv16 NNUE).'
+                          : 'Official Stockfish 19 universal ARM64 engine (SFNNv16 NNUE).'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _showLicense(context),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,697 @@
+import 'dart:async';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../audio/sound_service.dart';
+import '../../core/chess_position.dart';
+import '../../core/chess_types.dart';
+import '../../core/pgn_codec.dart';
+import '../../data/storage_service.dart';
+import '../../engine/coach_analyzer.dart';
+import '../../engine/engine_models.dart';
+import '../../engine/stockfish_service.dart';
+import '../../l10n/app_strings.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/board_themes.dart';
+import '../widgets/chess_board_widget.dart';
+import '../widgets/coach_banner.dart';
+import '../widgets/eval_bar.dart';
+import '../widgets/eval_chart.dart';
+import '../widgets/move_list_bar.dart';
+import '../widgets/multi_pv_panel.dart';
+
+class AnalysisLoadRequest {
+  final String initialFen;
+  final bool chess960;
+  final List<PlayedMove> moves;
+  final String whiteName;
+  final String blackName;
+  final String result;
+  final bool autoAnalyze;
+
+  const AnalysisLoadRequest({
+    required this.initialFen,
+    this.chess960 = false,
+    this.moves = const [],
+    this.whiteName = 'White',
+    this.blackName = 'Black',
+    this.result = '*',
+    this.autoAnalyze = false,
+  });
+}
+
+class AnalysisScreen extends StatefulWidget {
+  final ValueNotifier<AnalysisLoadRequest?> loadNotifier;
+  final void Function(String fen, bool chess960) onPlayFromHere;
+
+  const AnalysisScreen({
+    super.key,
+    required this.loadNotifier,
+    required this.onPlayFromHere,
+  });
+
+  @override
+  State<AnalysisScreen> createState() => _AnalysisScreenState();
+}
+
+class _AnalysisScreenState extends State<AnalysisScreen> {
+  final _sf = StockfishService.instance;
+  final _storage = StorageService.instance;
+
+  String _initialFen = ChessPosition.startFen;
+  bool _chess960 = false;
+  List<PlayedMove> _moves = [];
+  int _plyIndex = -1; // -1 = initial position
+  Side _orientation = Side.white;
+  String _whiteName = 'White';
+  String _blackName = 'Black';
+  String _result = '*';
+
+  EngineEvaluation? _liveEval;
+  GameReviewReport? _report;
+  bool _analyzingGame = false;
+  double _progress = 0.0;
+  bool _autoPlaying = false;
+  Timer? _autoPlayTimer;
+  int _evalToken = 0;
+  PvLine? _highlightedLine;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.loadNotifier.addListener(_onLoadRequest);
+    if (widget.loadNotifier.value != null) {
+      _onLoadRequest();
+    } else {
+      _evaluateCurrent();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoPlayTimer?.cancel();
+    widget.loadNotifier.removeListener(_onLoadRequest);
+    super.dispose();
+  }
+
+  void _onLoadRequest() {
+    final req = widget.loadNotifier.value;
+    if (req == null) return;
+    widget.loadNotifier.value = null;
+    _stopAutoPlay();
+    setState(() {
+      _initialFen = req.initialFen;
+      _chess960 = req.chess960;
+      _moves = List<PlayedMove>.from(req.moves);
+      _plyIndex = req.moves.isNotEmpty ? 0 : -1;
+      _whiteName = req.whiteName;
+      _blackName = req.blackName;
+      _result = req.result;
+      _report = null;
+      _highlightedLine = null;
+      _liveEval = null;
+    });
+    if (req.autoAnalyze && _moves.isNotEmpty) {
+      _runFullGameReview();
+    } else {
+      _evaluateCurrent();
+    }
+  }
+
+  ChessPosition get _currentPos {
+    if (_plyIndex < 0 || _moves.isEmpty) {
+      return ChessPosition.fromFen(_initialFen, chess960: _chess960);
+    }
+    return ChessPosition.fromFen(_moves[_plyIndex].fenAfter, chess960: _chess960);
+  }
+
+  MoveReviewItem? get _currentReviewItem {
+    final rep = _report;
+    if (rep == null || _plyIndex < 0 || _plyIndex >= rep.items.length) return null;
+    return rep.items[_plyIndex];
+  }
+
+  Future<void> _evaluateCurrent() async {
+    final token = ++_evalToken;
+    final pos = _currentPos;
+    try {
+      final ev = await _sf.evaluatePosition(
+        fen: pos.fen,
+        chess960: _chess960,
+        multiPv: 3,
+        movetimeMs: 900,
+        onUpdate: (partial) {
+          if (!mounted || token != _evalToken) return;
+          setState(() => _liveEval = partial);
+        },
+      );
+      if (!mounted || token != _evalToken) return;
+      setState(() => _liveEval = ev);
+    } catch (_) {}
+  }
+
+  Future<void> _runFullGameReview() async {
+    if (_moves.isEmpty || _analyzingGame) return;
+    _stopAutoPlay();
+    _evalToken++;
+    setState(() {
+      _analyzingGame = true;
+      _progress = 0.0;
+      _report = null;
+    });
+
+    try {
+      // Evaluate start + every move position using real Stockfish 19
+      final evals = <EngineEvaluation>[];
+      final startEv = await _sf.evaluatePosition(
+        fen: _initialFen,
+        chess960: _chess960,
+        multiPv: 3,
+        movetimeMs: 280,
+      );
+      evals.add(startEv);
+
+      final items = <MoveReviewItem>[];
+      for (var i = 0; i < _moves.length; i++) {
+        if (!mounted || !_analyzingGame) return;
+        final m = _moves[i];
+        final evAfter = await _sf.evaluatePosition(
+          fen: m.fenAfter,
+          chess960: _chess960,
+          multiPv: 3,
+          movetimeMs: 280,
+        );
+        evals.add(evAfter);
+        items.add(CoachAnalyzer.buildMoveReview(
+          move: m,
+          evalBefore: evals[i],
+          evalAfter: evAfter,
+          chess960: _chess960,
+        ));
+        setState(() => _progress = (i + 1) / _moves.length);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _report = CoachAnalyzer.buildReport(
+          items: items,
+          engineName: _sf.status.value.engineName,
+        );
+        _analyzingGame = false;
+        _plyIndex = items.isNotEmpty ? 0 : -1;
+      });
+      _evaluateCurrent();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _analyzingGame = false);
+      }
+    }
+  }
+
+  void _stepTo(int idx) {
+    final clamped = idx.clamp(-1, _moves.length - 1);
+    if (clamped == _plyIndex) return;
+    setState(() {
+      _plyIndex = clamped;
+      _highlightedLine = null;
+    });
+    if (clamped >= 0) {
+      final m = _moves[clamped];
+      SoundService.instance.playMove(
+        capture: m.captured != null,
+        check: m.isCheck,
+        castle: m.move.isCastle,
+      );
+    }
+    _evaluateCurrent();
+  }
+
+  void _toggleAutoPlay() {
+    if (_autoPlaying) {
+      _stopAutoPlay();
+      return;
+    }
+    if (_moves.isEmpty) return;
+    setState(() => _autoPlaying = true);
+    _autoPlayTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
+      if (_plyIndex >= _moves.length - 1) {
+        _stopAutoPlay();
+        return;
+      }
+      _stepTo(_plyIndex + 1);
+    });
+  }
+
+  void _stopAutoPlay() {
+    _autoPlayTimer?.cancel();
+    _autoPlayTimer = null;
+    if (mounted && _autoPlaying) {
+      setState(() => _autoPlaying = false);
+    }
+  }
+
+  void _onExploreMove(ChessMove move) {
+    final pos = _currentPos;
+    try {
+      final played = pos.makeMove(move);
+      final trimmed = _plyIndex >= 0 ? _moves.sublist(0, _plyIndex + 1) : <PlayedMove>[];
+      trimmed.add(played);
+      setState(() {
+        _moves = trimmed;
+        _plyIndex = trimmed.length - 1;
+        _report = null;
+        _highlightedLine = null;
+      });
+      SoundService.instance.playMove(
+        capture: played.captured != null,
+        check: played.isCheck,
+        castle: played.move.isCastle,
+      );
+      _evaluateCurrent();
+    } catch (_) {}
+  }
+
+  void _showImportDialog(AppStrings s) {
+    final ctrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(s.importFenPgn),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 6,
+          decoration: InputDecoration(
+            hintText: s.pasteHint,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            filled: true,
+            fillColor: AppColors.surfaceHigh,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
+          ElevatedButton(
+            onPressed: () {
+              final text = ctrl.text.trim();
+              if (text.isEmpty) return;
+              try {
+                // Detect FEN vs PGN
+                final isFen = !text.contains('[') &&
+                    text.split('/').length == 8 &&
+                    text.split(RegExp(r'\s+')).length >= 4;
+                if (isFen) {
+                  final pos = ChessPosition.fromFen(text);
+                  setState(() {
+                    _initialFen = pos.fen;
+                    _chess960 = pos.chess960;
+                    _moves = [];
+                    _plyIndex = -1;
+                    _report = null;
+                    _highlightedLine = null;
+                  });
+                } else {
+                  final parsed = PgnCodec.parse(text);
+                  setState(() {
+                    _initialFen = parsed.initialFen;
+                    _chess960 = parsed.chess960;
+                    _moves = parsed.moves;
+                    _plyIndex = parsed.moves.isNotEmpty ? 0 : -1;
+                    _whiteName = parsed.headers['White'] ?? 'White';
+                    _blackName = parsed.headers['Black'] ?? 'Black';
+                    _result = parsed.result;
+                    _report = null;
+                    _highlightedLine = null;
+                  });
+                }
+                Navigator.pop(ctx);
+                _evaluateCurrent();
+              } catch (e) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.danger),
+                );
+              }
+            },
+            child: Text(s.loadPosition),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<BoardArrow> _buildArrows(AppSettings settings) {
+    final arrows = <BoardArrow>[];
+    final pos = _currentPos;
+    if (_highlightedLine != null) {
+      final m = pos.parseUci(_highlightedLine!.bestMoveUci);
+      if (m != null) {
+        arrows.add(BoardArrow(from: m.from, to: m.to, colorArgb: 0xEE26C6DA, thickness: 1.15));
+      }
+      return arrows;
+    }
+    if (!settings.showArrows) return arrows;
+    final ev = _liveEval;
+    if (ev != null && ev.fen == pos.fen) {
+      const colors = [0xCC4CAF50, 0x9926C6DA, 0x88E9C46A];
+      for (var i = 0; i < ev.lines.length && i < 3; i++) {
+        final m = pos.parseUci(ev.lines[i].bestMoveUci);
+        if (m != null) {
+          arrows.add(BoardArrow(
+            from: m.from,
+            to: m.to,
+            colorArgb: colors[i],
+            thickness: i == 0 ? 1.05 : 0.72,
+          ));
+        }
+      }
+    }
+    return arrows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<AppSettings>(
+      valueListenable: _storage.settings,
+      builder: (_, settings, _) {
+        final s = AppStrings(settings.isCroatian);
+        final pos = _currentPos;
+        final lastMove = (_plyIndex >= 0 && _plyIndex < _moves.length)
+            ? _moves[_plyIndex]
+            : null;
+        final reviewItem = _currentReviewItem;
+        final insight = CoachAnalyzer.explainCurrentPosition(
+          pos: pos,
+          eval: _liveEval,
+          lastMoveReview: reviewItem,
+          hr: settings.isCroatian,
+        );
+
+        final evalHistory = <int>[];
+        if (_report != null && _report!.items.isNotEmpty) {
+          evalHistory.add(_report!.items.first.evalBeforeCp);
+          for (final item in _report!.items) {
+            evalHistory.add(item.evalAfterCp);
+          }
+        }
+
+        return SafeArea(
+          child: Column(
+            children: [
+              // Header bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      s.navAnalyze,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: s.importFenPgn,
+                      icon: const Icon(Icons.file_upload_outlined, size: 20),
+                      onPressed: () => _showImportDialog(s),
+                    ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.file_download_outlined, size: 20),
+                      onSelected: (v) async {
+                        if (v == 'fen') {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await Clipboard.setData(ClipboardData(text: pos.fen));
+                          if (mounted) {
+                            messenger.showSnackBar(SnackBar(content: Text(s.copied)));
+                          }
+                        } else if (v == 'pgn') {
+                          final comments = <int, String>{};
+                          if (_report != null) {
+                            for (final item in _report!.items) {
+                              comments[item.ply] =
+                                  '${(item.evalAfterCp / 100.0).toStringAsFixed(2)} ${item.classification.symbol}';
+                            }
+                          }
+                          final pgn = PgnCodec.export(
+                            whiteName: _whiteName,
+                            blackName: _blackName,
+                            moves: _moves,
+                            result: _result,
+                            initialFen: _initialFen,
+                            chess960: _chess960,
+                            evalCommentsByPly: comments.isNotEmpty ? comments : null,
+                          );
+                          await SoundService.instance.shareText(pgn, title: 'Chess M2 PGN');
+                        } else if (v == 'play') {
+                          widget.onPlayFromHere(pos.fen, _chess960);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'fen', child: Text(s.exportFen)),
+                        PopupMenuItem(value: 'pgn', child: Text('${s.exportPgn} / ${s.share}')),
+                        PopupMenuItem(value: 'play', child: Text(s.playFromHere)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_analyzingGame) ...[
+                        LinearProgressIndicator(value: _progress),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${s.analyzingGame} ${(100 * _progress).round()}%',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      EvalBar(
+                        eval: _liveEval,
+                        orientation: _orientation,
+                        horizontal: true,
+                      ),
+                      const SizedBox(height: 4),
+                      ChessBoardWidget(
+                        position: pos,
+                        orientation: _orientation,
+                        theme: BoardThemeConfig.byId(settings.boardThemeId),
+                        pieceStyle: PieceStyle.byId(settings.pieceStyleId),
+                        showCoords: settings.showCoords,
+                        showLegalMoves: settings.showLegalMoves,
+                        interactive: true,
+                        lastMoveFrom: lastMove?.move.from,
+                        lastMoveTo: lastMove?.move.to,
+                        lastMoveBadge: reviewItem?.classification,
+                        arrows: _buildArrows(settings),
+                        onMove: _onExploreMove,
+                      ),
+                      const SizedBox(height: 6),
+                      // Replay controls row
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.first_page_rounded),
+                              onPressed: _plyIndex >= 0 ? () => _stepTo(-1) : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.chevron_left_rounded),
+                              onPressed: _plyIndex >= 0 ? () => _stepTo(_plyIndex - 1) : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(_autoPlaying
+                                  ? Icons.pause_circle_filled_rounded
+                                  : Icons.play_circle_fill_rounded),
+                              color: AppColors.accentBright,
+                              onPressed: _moves.isNotEmpty ? _toggleAutoPlay : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.chevron_right_rounded),
+                              onPressed: _plyIndex < _moves.length - 1
+                                  ? () => _stepTo(_plyIndex + 1)
+                                  : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.last_page_rounded),
+                              onPressed: _plyIndex < _moves.length - 1
+                                  ? () => _stepTo(_moves.length - 1)
+                                  : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.screen_rotation_alt_rounded, size: 19),
+                              onPressed: () =>
+                                  setState(() => _orientation = _orientation.opposite),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (_moves.isNotEmpty) ...[
+                        MoveListBar(
+                          moves: _moves,
+                          currentIndex: _plyIndex,
+                          classificationsByPly: _report == null
+                              ? const {}
+                              : {
+                                  for (final item in _report!.items)
+                                    item.ply: item.classification,
+                                },
+                          onSelectIndex: _stepTo,
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      // Review button if not yet analyzed
+                      if (_moves.isNotEmpty && _report == null && !_analyzingGame)
+                        ElevatedButton.icon(
+                          onPressed: _runFullGameReview,
+                          icon: const Icon(Icons.auto_graph_rounded),
+                          label: Text(s.runReview),
+                        ),
+                      if (_report != null) ...[
+                        _AccuracyCard(report: _report!, hr: settings.isCroatian),
+                        const SizedBox(height: 6),
+                        EvalChart(
+                          evalsCp: evalHistory,
+                          currentPly: _plyIndex + 1,
+                          onSelectPly: (ply) => _stepTo(ply - 1),
+                        ),
+                        if (_report!.turningPoints.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: _report!.turningPoints
+                                .map((tp) => ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: Text(
+                                        tp.classification.symbol,
+                                        style: TextStyle(
+                                          color: Color(tp.classification.colorArgb),
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                      label: Text(
+                                        '${(tp.ply + 1) ~/ 2}. ${tp.san}',
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      onPressed: () => _stepTo(tp.ply - 1),
+                                    ))
+                                .toList(),
+                          ),
+                        ],
+                      ],
+                      const SizedBox(height: 6),
+                      CoachBanner(insight: insight, hr: settings.isCroatian),
+                      const SizedBox(height: 6),
+                      MultiPvPanel(
+                        position: pos,
+                        evaluation: _liveEval,
+                        hr: settings.isCroatian,
+                        onTapLine: (line) => setState(() => _highlightedLine =
+                            _highlightedLine?.multiPv == line.multiPv ? null : line),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AccuracyCard extends StatelessWidget {
+  final GameReviewReport report;
+  final bool hr;
+  const _AccuracyCard({required this.report, required this.hr});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings(hr);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(s.white, style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary)),
+                    Text(
+                      '${report.whiteAccuracy.toStringAsFixed(1)}%',
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                    ),
+                  ],
+                ),
+              ),
+              Text(s.accuracy, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(s.black, style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary)),
+                    Text(
+                      '${report.blackAccuracy.toStringAsFixed(1)}%',
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: MoveClassification.values.map((c) {
+              final wc = report.whiteCounts[c] ?? 0;
+              final bc = report.blackCounts[c] ?? 0;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    c.symbol,
+                    style: TextStyle(
+                      color: Color(c.colorArgb),
+                      fontWeight: FontWeight.w900,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '$wc / $bc',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}

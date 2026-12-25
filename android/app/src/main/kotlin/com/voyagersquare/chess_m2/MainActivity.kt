@@ -1,0 +1,87 @@
+package com.voyagersquare.chess_m2
+
+import android.content.Intent
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private val methodChannelName = "com.voyagersquare.chess_m2/native"
+    private val eventChannelName = "com.voyagersquare.chess_m2/stockfish_stream"
+
+    private var eventSink: EventChannel.EventSink? = null
+    private var stockfish: StockfishProcess? = null
+    private var soundManager: SoundManager? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        soundManager = SoundManager(this)
+        stockfish = StockfishProcess(
+            context = this,
+            onLine = { line ->
+                eventSink?.success(mapOf("type" to "line", "data" to line))
+            },
+            onStateChange = { state ->
+                eventSink?.success(mapOf("type" to "state", "data" to state))
+            }
+        )
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, eventChannelName)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    eventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    eventSink = null
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "sfInfo" -> result.success(stockfish?.getInfo())
+                    "sfStart" -> result.success(stockfish?.start() ?: false)
+                    "sfStop" -> {
+                        stockfish?.stop()
+                        result.success(true)
+                    }
+                    "sfSend" -> {
+                        val cmd = call.argument<String>("command") ?: ""
+                        result.success(if (cmd.isNotBlank()) stockfish?.send(cmd) ?: false else false)
+                    }
+                    "playSound" -> {
+                        val name = call.argument<String>("name") ?: "move"
+                        val volume = (call.argument<Double>("volume") ?: 0.85).toFloat()
+                        soundManager?.play(name, volume)
+                        result.success(true)
+                    }
+                    "shareText" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val title = call.argument<String>("title") ?: "Chess M2 PGN"
+                        try {
+                            val sendIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(Intent.EXTRA_TEXT, text)
+                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                type = "text/plain"
+                            }
+                            startActivity(Intent.createChooser(sendIntent, title))
+                            result.success(true)
+                        } catch (t: Throwable) {
+                            result.error("SHARE_ERROR", t.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onDestroy() {
+        stockfish?.stop()
+        soundManager?.release()
+        super.onDestroy()
+    }
+}
