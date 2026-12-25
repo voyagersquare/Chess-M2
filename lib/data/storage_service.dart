@@ -244,6 +244,41 @@ class PlayerStats {
       );
 }
 
+class BufferEntry {
+  final String id;
+  final String type; // 'fen' or 'pgn'
+  final String label;
+  final String content;
+  final DateTime createdAt;
+
+  const BufferEntry({
+    required this.id,
+    required this.type,
+    required this.label,
+    required this.content,
+    required this.createdAt,
+  });
+
+  bool get isFen => type == 'fen';
+  bool get isPgn => type == 'pgn';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        'label': label,
+        'content': content,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory BufferEntry.fromJson(Map<String, dynamic> j) => BufferEntry(
+        id: j['id'] as String? ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        type: (j['type'] as String? ?? 'pgn').toLowerCase(),
+        label: j['label'] as String? ?? '',
+        content: j['content'] as String? ?? '',
+        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
 class StorageService {
   StorageService._();
   static final StorageService instance = StorageService._();
@@ -251,11 +286,28 @@ class StorageService {
   static const _settingsKey = 'chess_m2_settings_v1';
   static const _historyKey = 'chess_m2_history_v1';
   static const _statsKey = 'chess_m2_stats_v1';
+  static const _bufferKey = 'chess_m2_buffer_v1';
 
   SharedPreferences? _prefs;
   final ValueNotifier<AppSettings> settings = ValueNotifier(const AppSettings());
   final ValueNotifier<List<SavedGameRecord>> history = ValueNotifier([]);
   final ValueNotifier<PlayerStats> stats = ValueNotifier(const PlayerStats());
+  final ValueNotifier<List<BufferEntry>> buffer = ValueNotifier([]);
+
+  BufferEntry? get latestBufferEntry => buffer.value.isNotEmpty ? buffer.value.first : null;
+  BufferEntry? get latestFenEntry {
+    for (final e in buffer.value) {
+      if (e.isFen) return e;
+    }
+    return null;
+  }
+
+  BufferEntry? get latestPgnEntry {
+    for (final e in buffer.value) {
+      if (e.isPgn) return e;
+    }
+    return null;
+  }
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -282,6 +334,16 @@ class StorageService {
     if (stRaw != null) {
       try {
         stats.value = PlayerStats.fromJson(jsonDecode(stRaw) as Map<String, dynamic>);
+      } catch (_) {}
+    }
+
+    final bRaw = _prefs?.getString(_bufferKey);
+    if (bRaw != null) {
+      try {
+        final list = jsonDecode(bRaw) as List<dynamic>;
+        buffer.value = list
+            .map((e) => BufferEntry.fromJson(e as Map<String, dynamic>))
+            .toList();
       } catch (_) {}
     }
   }
@@ -321,5 +383,47 @@ class StorageService {
   Future<void> updateStats(PlayerStats next) async {
     stats.value = next;
     await _prefs?.setString(_statsKey, jsonEncode(next.toJson()));
+  }
+
+  Future<void> saveToBuffer({
+    required String type,
+    required String content,
+    String? label,
+  }) async {
+    final clean = content.trim();
+    if (clean.isEmpty) return;
+    final normType = type.toLowerCase() == 'fen' ? 'fen' : 'pgn';
+    final entry = BufferEntry(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      type: normType,
+      label: (label != null && label.trim().isNotEmpty)
+          ? label.trim()
+          : (normType == 'fen' ? 'FEN' : 'PGN'),
+      content: clean,
+      createdAt: DateTime.now(),
+    );
+    final updated = [
+      entry,
+      ...buffer.value.where((e) => !(e.type == normType && e.content == clean)),
+    ].take(100).toList();
+    buffer.value = updated;
+    await _prefs?.setString(
+      _bufferKey,
+      jsonEncode(updated.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> deleteBufferEntry(String id) async {
+    final updated = buffer.value.where((e) => e.id != id).toList();
+    buffer.value = updated;
+    await _prefs?.setString(
+      _bufferKey,
+      jsonEncode(updated.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> clearBuffer() async {
+    buffer.value = [];
+    await _prefs?.setString(_bufferKey, '[]');
   }
 }

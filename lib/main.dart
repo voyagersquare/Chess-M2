@@ -150,6 +150,7 @@ class _MainShellState extends State<_MainShell> {
                 onAnalyzeOnlineGame: _analyzeFamousGame,
               ),
               HistoryScreen(
+                onPlayFromFen: (fen) => _playFromFen(fen),
                 onOpenSavedGame: (parsed, autoAnalyze) {
                   _openReview(
                     initialFen: parsed.initialFen,

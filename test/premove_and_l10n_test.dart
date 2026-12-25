@@ -24,6 +24,12 @@ void main() {
       expect(s.accessibilitySection, isNotEmpty);
       expect(s.ttsLabel, isNotEmpty);
       expect(s.readPosition, isNotEmpty);
+      expect(s.bufferTitle, isNotEmpty);
+      expect(s.saveFenToBuffer, isNotEmpty);
+      expect(s.savePgnToBuffer, isNotEmpty);
+      expect(s.savedToBuffer, isNotEmpty);
+      expect(s.loadFromBuffer, isNotEmpty);
+      expect(s.bufferEmpty, isNotEmpty);
     }
 
     // Confirm Serbian Cyrillic really uses Cyrillic characters

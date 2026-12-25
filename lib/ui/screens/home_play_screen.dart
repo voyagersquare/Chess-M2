@@ -15,6 +15,7 @@ import '../../engine/stockfish_service.dart';
 import '../../l10n/app_strings.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/board_themes.dart';
+import '../widgets/buffer_sheet.dart';
 import '../widgets/chess_board_widget.dart';
 import '../widgets/coach_banner.dart';
 import '../widgets/eval_bar.dart';
@@ -1169,12 +1170,159 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: Text(s.start),
                   ),
+                  const SizedBox(height: 10),
+                  const Divider(height: 1),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(Icons.inventory_2_outlined,
+                          size: 16, color: AppColors.teal),
+                      const SizedBox(width: 6),
+                      Text(
+                        s.bufferTitle,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.bookmark_add_outlined,
+                            size: 15, color: AppColors.teal),
+                        label: Text(s.hr ? 'Spremi FEN' : 'Save FEN',
+                            style: const TextStyle(fontSize: 11.5)),
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await _saveCurrentFenToBuffer();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          messenger.showSnackBar(SnackBar(content: Text(s.savedToBuffer)));
+                        },
+                      ),
+                      if (_moves.isNotEmpty)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.bookmark_add_outlined,
+                              size: 15, color: AppColors.gold),
+                          label: Text(s.hr ? 'Spremi PGN' : 'Save PGN',
+                              style: const TextStyle(fontSize: 11.5)),
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            await _saveCurrentPgnToBuffer();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            messenger.showSnackBar(SnackBar(content: Text(s.savedToBuffer)));
+                          },
+                        ),
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.inventory_2_outlined, size: 15),
+                        label: Text(
+                          '${s.loadFromBuffer} (${_storage.buffer.value.length})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openBufferSheet();
+                        },
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           );
         },
       ),
+    );
+  }
+
+  String _buildCurrentPgn() {
+    final whiteName = _passAndPlay
+        ? _s.white
+        : (_humanSide == Side.white ? (_s.hr ? 'Ti' : 'You') : _engineLabel);
+    final blackName = _passAndPlay
+        ? _s.black
+        : (_humanSide == Side.black ? (_s.hr ? 'Ti' : 'You') : _engineLabel);
+    return PgnCodec.export(
+      whiteName: whiteName,
+      blackName: blackName,
+      moves: _moves,
+      result: _outcome.pgnResult,
+      initialFen: _initialFen,
+      chess960: _chess960,
+      whiteElo: !_passAndPlay && _humanSide == Side.black ? (_targetElo ?? 3650) : null,
+      blackElo: !_passAndPlay && _humanSide == Side.white ? (_targetElo ?? 3650) : null,
+    );
+  }
+
+  Future<void> _saveCurrentFenToBuffer() async {
+    await _storage.saveToBuffer(
+      type: 'fen',
+      content: _displayedPosition.fen,
+      label: _moves.isNotEmpty
+          ? '${_s.navPlay} (${(_viewIndex + 2) ~/ 2}.)'
+          : 'FEN pozicija',
+    );
+  }
+
+  Future<void> _saveCurrentPgnToBuffer() async {
+    final pgn = _buildCurrentPgn();
+    final whiteName = _passAndPlay
+        ? _s.white
+        : (_humanSide == Side.white ? (_s.hr ? 'Ti' : 'You') : _engineLabel);
+    final blackName = _passAndPlay
+        ? _s.black
+        : (_humanSide == Side.black ? (_s.hr ? 'Ti' : 'You') : _engineLabel);
+    await _storage.saveToBuffer(
+      type: 'pgn',
+      content: pgn,
+      label: '$whiteName vs $blackName (${_outcome.pgnResult})',
+    );
+  }
+
+  void _openBufferSheet() {
+    final s = _s;
+    showBufferSheet(
+      context: context,
+      s: s,
+      onLoadEntry: (entry) {
+        if (entry.isFen) {
+          _startNewGame(
+            initialFen: entry.content,
+            chess960: false,
+            humanSide: _humanSide,
+            passAndPlay: _passAndPlay,
+            targetElo: _targetElo,
+            timeControl: _timeControl,
+          );
+        } else {
+          try {
+            final parsed = PgnCodec.parse(entry.content);
+            widget.onOpenReview(
+              initialFen: parsed.initialFen,
+              chess960: parsed.chess960,
+              moves: parsed.moves,
+              whiteName: parsed.headers['White'] ?? 'White',
+              blackName: parsed.headers['Black'] ?? 'Black',
+              result: parsed.result,
+              autoAnalyze: false,
+            );
+          } catch (_) {}
+        }
+      },
+      onPlayFen: (fen) => _startNewGame(
+        initialFen: fen,
+        chess960: false,
+        humanSide: _humanSide,
+        passAndPlay: _passAndPlay,
+        targetElo: _targetElo,
+        timeControl: _timeControl,
+      ),
+      onSaveCurrentFen: _saveCurrentFenToBuffer,
+      onSaveCurrentPgn: _moves.isNotEmpty ? _saveCurrentPgnToBuffer : null,
     );
   }
 

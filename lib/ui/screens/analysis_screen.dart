@@ -16,6 +16,7 @@ import '../../engine/stockfish_service.dart';
 import '../../l10n/app_strings.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/board_themes.dart';
+import '../widgets/buffer_sheet.dart';
 import '../widgets/chess_board_widget.dart';
 import '../widgets/coach_banner.dart';
 import '../widgets/eval_bar.dart';
@@ -529,68 +530,273 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
     );
   }
 
+  String _buildCurrentPgn() {
+    final comments = <int, String>{};
+    if (_report != null) {
+      for (final item in _report!.items) {
+        comments[item.ply] =
+            '${(item.evalAfterCp / 100.0).toStringAsFixed(2)} ${item.classification.symbol}';
+      }
+    }
+    return PgnCodec.export(
+      whiteName: _whiteName,
+      blackName: _blackName,
+      moves: _moves,
+      result: _result,
+      initialFen: _initialFen,
+      chess960: _chess960,
+      evalCommentsByPly: comments.isNotEmpty ? comments : null,
+    );
+  }
+
+  Future<void> _saveCurrentFenToBuffer(AppStrings s) async {
+    final label = _moves.isNotEmpty
+        ? '$_whiteName vs $_blackName (${(_plyIndex + 2) ~/ 2}.)'
+        : 'FEN pozicija';
+    await _storage.saveToBuffer(
+      type: 'fen',
+      content: _currentPos.fen,
+      label: label,
+    );
+  }
+
+  Future<void> _saveCurrentPgnToBuffer(AppStrings s) async {
+    final pgn = _buildCurrentPgn();
+    final label = '$_whiteName vs $_blackName ($_result)';
+    await _storage.saveToBuffer(
+      type: 'pgn',
+      content: pgn,
+      label: label,
+    );
+  }
+
+  void _applyFenOrPgn(String rawText, {bool saveToBuffer = false}) {
+    final text = rawText.trim();
+    if (text.isEmpty) return;
+    final isFen = !text.contains('[') &&
+        text.split('/').length == 8 &&
+        text.split(RegExp(r'\s+')).length >= 4;
+    if (isFen) {
+      final pos = ChessPosition.fromFen(text);
+      _stopAutoPlay();
+      setState(() {
+        _initialFen = pos.fen;
+        _chess960 = pos.chess960;
+        _moves = [];
+        _plyIndex = -1;
+        _report = null;
+        _highlightedLine = null;
+      });
+      if (saveToBuffer) {
+        _storage.saveToBuffer(type: 'fen', content: pos.fen, label: 'FEN');
+      }
+    } else {
+      final parsed = PgnCodec.parse(text);
+      _stopAutoPlay();
+      setState(() {
+        _initialFen = parsed.initialFen;
+        _chess960 = parsed.chess960;
+        _moves = parsed.moves;
+        _plyIndex = parsed.moves.isNotEmpty ? 0 : -1;
+        _whiteName = parsed.headers['White'] ?? 'White';
+        _blackName = parsed.headers['Black'] ?? 'Black';
+        _result = parsed.result;
+        _report = null;
+        _highlightedLine = null;
+      });
+      if (saveToBuffer) {
+        _storage.saveToBuffer(
+          type: 'pgn',
+          content: text,
+          label: '$_whiteName vs $_blackName ($_result)',
+        );
+      }
+    }
+    _evaluateCurrent();
+  }
+
+  void _openBufferSheet(AppStrings s) {
+    showBufferSheet(
+      context: context,
+      s: s,
+      onLoadEntry: (entry) {
+        try {
+          _applyFenOrPgn(entry.content, saveToBuffer: false);
+        } catch (e) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.danger),
+          );
+        }
+      },
+      onPlayFen: (fen) => widget.onPlayFromHere(fen, _chess960),
+      onSaveCurrentFen: () => _saveCurrentFenToBuffer(s),
+      onSaveCurrentPgn: _moves.isNotEmpty ? () => _saveCurrentPgnToBuffer(s) : null,
+    );
+  }
+
   void _showImportDialog(AppStrings s) {
     final ctrl = TextEditingController();
+    bool alsoSave = true;
+    final latestFen = _storage.latestFenEntry;
+    final latestPgn = _storage.latestPgnEntry;
+
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: Text(s.importFenPgn),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 6,
-          decoration: InputDecoration(
-            hintText: s.pasteHint,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            filled: true,
-            fillColor: AppColors.surfaceHigh,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text(s.importFenPgn),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (latestFen != null || latestPgn != null) ...[
+                  Text(
+                    s.hr ? 'Brzi uvoz iz internog Buffera:' : 'Quick load from in-app Buffer:',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.accentBright,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (latestFen != null)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.inventory_2_outlined,
+                              size: 15, color: AppColors.teal),
+                          label: Text(
+                            s.hr ? 'Zadnji FEN' : 'Latest FEN',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onPressed: () {
+                            try {
+                              _applyFenOrPgn(latestFen.content);
+                              Navigator.pop(ctx);
+                            } catch (e) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text('Error: $e'),
+                                    backgroundColor: AppColors.danger),
+                              );
+                            }
+                          },
+                        ),
+                      if (latestPgn != null)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.inventory_2_outlined,
+                              size: 15, color: AppColors.gold),
+                          label: Text(
+                            s.hr ? 'Zadnji PGN' : 'Latest PGN',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onPressed: () {
+                            try {
+                              _applyFenOrPgn(latestPgn.content);
+                              Navigator.pop(ctx);
+                            } catch (e) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text('Error: $e'),
+                                    backgroundColor: AppColors.danger),
+                              );
+                            }
+                          },
+                        ),
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.list_alt_rounded, size: 15),
+                        label: Text(
+                          '${s.bufferTitle} (${_storage.buffer.value.length})',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openBufferSheet(s);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                TextField(
+                  controller: ctrl,
+                  maxLines: 6,
+                  decoration: InputDecoration(
+                    hintText: s.pasteHint,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    filled: true,
+                    fillColor: AppColors.surfaceHigh,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    TextButton.icon(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () {
+                        final last = _storage.latestBufferEntry;
+                        if (last != null) {
+                          ctrl.text = last.content;
+                        }
+                      },
+                      icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                      label: Text(s.hr ? 'Iz Buffera' : 'From Buffer',
+                          style: const TextStyle(fontSize: 11.5)),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () async {
+                        final data = await Clipboard.getData(Clipboard.kTextPlain);
+                        if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                          ctrl.text = data.text!.trim();
+                        }
+                      },
+                      icon: const Icon(Icons.content_paste_rounded, size: 15),
+                      label: Text(s.hr ? 'OS međuspr.' : 'OS Paste',
+                          style: const TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: alsoSave,
+                  onChanged: (v) => setDlg(() => alsoSave = v ?? true),
+                  title: Text(
+                    s.hr ? 'Spremi i u interni Buffer' : 'Also save to in-app Buffer',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
-          ElevatedButton(
-            onPressed: () {
-              final text = ctrl.text.trim();
-              if (text.isEmpty) return;
-              try {
-                final isFen = !text.contains('[') &&
-                    text.split('/').length == 8 &&
-                    text.split(RegExp(r'\s+')).length >= 4;
-                if (isFen) {
-                  final pos = ChessPosition.fromFen(text);
-                  setState(() {
-                    _initialFen = pos.fen;
-                    _chess960 = pos.chess960;
-                    _moves = [];
-                    _plyIndex = -1;
-                    _report = null;
-                    _highlightedLine = null;
-                  });
-                } else {
-                  final parsed = PgnCodec.parse(text);
-                  setState(() {
-                    _initialFen = parsed.initialFen;
-                    _chess960 = parsed.chess960;
-                    _moves = parsed.moves;
-                    _plyIndex = parsed.moves.isNotEmpty ? 0 : -1;
-                    _whiteName = parsed.headers['White'] ?? 'White';
-                    _blackName = parsed.headers['Black'] ?? 'Black';
-                    _result = parsed.result;
-                    _report = null;
-                    _highlightedLine = null;
-                  });
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
+            ElevatedButton(
+              onPressed: () {
+                final text = ctrl.text.trim();
+                if (text.isEmpty) return;
+                try {
+                  _applyFenOrPgn(text, saveToBuffer: alsoSave);
+                  Navigator.pop(ctx);
+                } catch (e) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.danger),
+                  );
                 }
-                Navigator.pop(ctx);
-                _evaluateCurrent();
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Error: $e'), backgroundColor: AppColors.danger),
-                );
-              }
-            },
-            child: Text(s.loadPosition),
-          ),
-        ],
+              },
+              child: Text(s.loadPosition),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -678,11 +884,27 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       ),
                     ),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: s.famousGames,
-                      icon: const Icon(Icons.emoji_events_outlined, color: AppColors.gold, size: 21),
+                      icon: const Icon(Icons.emoji_events_outlined, color: AppColors.gold, size: 20),
                       onPressed: () => _showFamousGamesSheet(s),
                     ),
+                    ValueListenableBuilder<List<BufferEntry>>(
+                      valueListenable: _storage.buffer,
+                      builder: (_, buf, _) => IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: s.bufferTitle,
+                        icon: Badge(
+                          isLabelVisible: buf.isNotEmpty,
+                          label: Text('${buf.length}', style: const TextStyle(fontSize: 9)),
+                          child: const Icon(Icons.inventory_2_outlined,
+                              color: AppColors.teal, size: 20),
+                        ),
+                        onPressed: () => _openBufferSheet(s),
+                      ),
+                    ),
                     IconButton(
+                      visualDensity: VisualDensity.compact,
                       tooltip: s.importFenPgn,
                       icon: const Icon(Icons.file_upload_outlined, size: 20),
                       onPressed: () => _showImportDialog(s),
@@ -690,38 +912,74 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     PopupMenuButton<String>(
                       icon: const Icon(Icons.file_download_outlined, size: 20),
                       onSelected: (v) async {
-                        if (v == 'fen') {
-                          final messenger = ScaffoldMessenger.of(context);
+                        final messenger = ScaffoldMessenger.of(context);
+                        if (v == 'buf_fen') {
+                          await _saveCurrentFenToBuffer(s);
+                          if (mounted) {
+                            messenger.showSnackBar(SnackBar(content: Text(s.savedToBuffer)));
+                          }
+                        } else if (v == 'buf_pgn') {
+                          await _saveCurrentPgnToBuffer(s);
+                          if (mounted) {
+                            messenger.showSnackBar(SnackBar(content: Text(s.savedToBuffer)));
+                          }
+                        } else if (v == 'open_buf') {
+                          _openBufferSheet(s);
+                        } else if (v == 'fen') {
                           await Clipboard.setData(ClipboardData(text: pos.fen));
                           if (mounted) {
                             messenger.showSnackBar(SnackBar(content: Text(s.copied)));
                           }
                         } else if (v == 'pgn') {
-                          final comments = <int, String>{};
-                          if (_report != null) {
-                            for (final item in _report!.items) {
-                              comments[item.ply] =
-                                  '${(item.evalAfterCp / 100.0).toStringAsFixed(2)} ${item.classification.symbol}';
-                            }
-                          }
-                          final pgn = PgnCodec.export(
-                            whiteName: _whiteName,
-                            blackName: _blackName,
-                            moves: _moves,
-                            result: _result,
-                            initialFen: _initialFen,
-                            chess960: _chess960,
-                            evalCommentsByPly: comments.isNotEmpty ? comments : null,
-                          );
+                          final pgn = _buildCurrentPgn();
                           await SoundService.instance.shareText(pgn, title: 'Chess M2 PGN');
                         } else if (v == 'play') {
                           widget.onPlayFromHere(pos.fen, _chess960);
                         }
                       },
                       itemBuilder: (_) => [
-                        PopupMenuItem(value: 'fen', child: Text(s.exportFen)),
-                        PopupMenuItem(value: 'pgn', child: Text('${s.exportPgn} / ${s.share}')),
+                        PopupMenuItem(
+                          value: 'buf_fen',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.bookmark_add_outlined,
+                                  size: 18, color: AppColors.teal),
+                              const SizedBox(width: 8),
+                              Text(s.saveFenToBuffer),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'buf_pgn',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.bookmark_add_outlined,
+                                  size: 18, color: AppColors.gold),
+                              const SizedBox(width: 8),
+                              Text(s.savePgnToBuffer),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'open_buf',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.inventory_2_outlined, size: 18),
+                              const SizedBox(width: 8),
+                              Text('${s.bufferTitle} (${_storage.buffer.value.length})'),
+                            ],
+                          ),
+                        ),
                         PopupMenuItem(value: 'play', child: Text(s.playFromHere)),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: 'fen',
+                          child: Text('${s.exportFen} (${s.hr ? "vanjski" : "OS"})'),
+                        ),
+                        PopupMenuItem(
+                          value: 'pgn',
+                          child: Text('${s.exportPgn} / ${s.share}'),
+                        ),
                       ],
                     ),
                   ],

@@ -4,11 +4,17 @@ import '../../core/pgn_codec.dart';
 import '../../data/storage_service.dart';
 import '../../l10n/app_strings.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/buffer_sheet.dart';
 
 class HistoryScreen extends StatelessWidget {
   final void Function(ParsedPgn parsed, bool autoAnalyze) onOpenSavedGame;
+  final void Function(String fen)? onPlayFromFen;
 
-  const HistoryScreen({super.key, required this.onOpenSavedGame});
+  const HistoryScreen({
+    super.key,
+    required this.onOpenSavedGame,
+    this.onPlayFromFen,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -25,10 +31,46 @@ class HistoryScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                    child: Text(
-                      '${s.navHistory} (${games.length})',
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${s.navHistory} (${games.length})',
+                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        ValueListenableBuilder<List<BufferEntry>>(
+                          valueListenable: storage.buffer,
+                          builder: (_, buf, _) => TextButton.icon(
+                            onPressed: () => showBufferSheet(
+                              context: context,
+                              s: s,
+                              onLoadEntry: (entry) {
+                                if (entry.isFen) {
+                                  onPlayFromFen?.call(entry.content);
+                                } else {
+                                  try {
+                                    final parsed = PgnCodec.parse(entry.content);
+                                    onOpenSavedGame(parsed, false);
+                                  } catch (_) {}
+                                }
+                              },
+                              onPlayFen: onPlayFromFen,
+                            ),
+                            icon: Badge(
+                              isLabelVisible: buf.isNotEmpty,
+                              label: Text('${buf.length}', style: const TextStyle(fontSize: 9)),
+                              child: const Icon(Icons.inventory_2_outlined,
+                                  color: AppColors.teal, size: 19),
+                            ),
+                            label: Text(
+                              'Buffer',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   Expanded(
@@ -86,12 +128,22 @@ class HistoryScreen extends StatelessWidget {
                                     style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
                                   ),
                                   trailing: PopupMenuButton<String>(
-                                    onSelected: (action) {
+                                    onSelected: (action) async {
                                       if (action == 'review') {
                                         try {
                                           final parsed = PgnCodec.parse(g.pgn);
                                           onOpenSavedGame(parsed, true);
                                         } catch (_) {}
+                                      } else if (action == 'buffer') {
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        await storage.saveToBuffer(
+                                          type: 'pgn',
+                                          content: g.pgn,
+                                          label: '${g.whiteName} vs ${g.blackName} (${g.result})',
+                                        );
+                                        messenger.showSnackBar(
+                                          SnackBar(content: Text(s.savedToBuffer)),
+                                        );
                                       } else if (action == 'share') {
                                         SoundService.instance.shareText(g.pgn, title: 'Chess M2 PGN');
                                       } else if (action == 'delete') {
@@ -100,6 +152,10 @@ class HistoryScreen extends StatelessWidget {
                                     },
                                     itemBuilder: (_) => [
                                       PopupMenuItem(value: 'review', child: Text(s.openInReview)),
+                                      PopupMenuItem(
+                                        value: 'buffer',
+                                        child: Text(s.savePgnToBuffer),
+                                      ),
                                       PopupMenuItem(value: 'share', child: Text('${s.share} PGN')),
                                       PopupMenuItem(
                                         value: 'delete',
