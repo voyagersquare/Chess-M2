@@ -5,6 +5,7 @@ import '../../audio/sound_service.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../core/pgn_codec.dart';
+import '../../data/opening_database_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/coach_analyzer.dart';
 import '../../engine/engine_models.dart';
@@ -18,6 +19,7 @@ import '../widgets/eval_bar.dart';
 import '../widgets/eval_chart.dart';
 import '../widgets/move_list_bar.dart';
 import '../widgets/multi_pv_panel.dart';
+import '../widgets/opening_book_panel.dart';
 
 class AnalysisLoadRequest {
   final String initialFen;
@@ -181,11 +183,15 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           movetimeMs: 280,
         );
         evals.add(evAfter);
+        final posBefore = ChessPosition.fromFen(m.fenBefore, chess960: _chess960);
+        final isBook = !_chess960 &&
+            OpeningDatabaseService.instance.isBookMove(posBefore, m.move.toBoardUci);
         items.add(CoachAnalyzer.buildMoveReview(
           move: m,
           evalBefore: evals[i],
           evalAfter: evAfter,
           chess960: _chess960,
+          isBookMove: isBook,
         ));
         setState(() => _progress = (i + 1) / _moves.length);
       }
@@ -604,6 +610,16 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                         hr: settings.isCroatian,
                         onTapLine: (line) => setState(() => _highlightedLine =
                             _highlightedLine?.multiPv == line.multiPv ? null : line),
+                      ),
+                      const SizedBox(height: 6),
+                      OpeningBookPanel(
+                        position: pos,
+                        playedSanMoves: _plyIndex < 0
+                            ? const []
+                            : _moves.take(_plyIndex + 1).map((m) => m.san).toList(),
+                        hr: settings.isCroatian,
+                        allowPlayMove: true,
+                        onSelectMove: _onExploreMove,
                       ),
                       const SizedBox(height: 12),
                     ],

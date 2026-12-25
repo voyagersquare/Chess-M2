@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../audio/sound_service.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
-import '../../data/puzzles_data.dart';
+import '../../data/lichess_puzzles_loader.dart';
 import '../../data/storage_service.dart';
 import '../../l10n/app_strings.dart';
 import '../../theme/app_theme.dart';
@@ -29,10 +29,15 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
   final _storage = StorageService.instance;
   final _rng = Random();
 
-  late List<ChessPuzzle> _order;
+  List<LichessPuzzleEntry> _allPuzzles = [];
+  List<LichessPuzzleEntry> _order = [];
+  bool _loading = true;
+  String _difficulty = 'all'; // all | easy | medium | hard
+
   int _idx = 0;
   int _step = 0;
-  late ChessPosition _pos;
+  ChessPosition _pos = ChessPosition.initial();
+  Side _playerSide = Side.white;
   bool _solved = false;
   bool _wrongFlash = false;
   bool _showHint = false;
@@ -44,21 +49,41 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
   int _timeLeftSec = 180;
   Timer? _timer;
   bool _rushEnded = false;
+  bool _setupMoveBusy = false;
 
   @override
   void initState() {
     super.initState();
-    _order = List<ChessPuzzle>.from(kPuzzlesCatalog)..shuffle(_rng);
     _timeLeftSec = widget.rushDurationSec;
+    _initPuzzles();
+  }
+
+  Future<void> _initPuzzles() async {
+    final all = await LichessPuzzlesLoader.instance.loadAll();
+    if (!mounted) return;
+    _allPuzzles = all;
+    _applyFilter(_difficulty, startTimer: widget.rushMode);
+  }
+
+  void _applyFilter(String diff, {bool startTimer = false}) {
+    _difficulty = diff;
+    final filtered = _allPuzzles.where((p) {
+      if (diff == 'easy') return p.rating < 1100;
+      if (diff == 'medium') return p.rating >= 1100 && p.rating <= 1650;
+      if (diff == 'hard') return p.rating > 1650;
+      return true;
+    }).toList();
+    _order = filtered.isNotEmpty ? filtered : List.from(_allPuzzles);
+    _order.shuffle(_rng);
+    _loading = false;
     _loadPuzzle(0);
-    if (widget.rushMode) {
+
+    if (startTimer && _timer == null && !_rushEnded) {
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || _rushEnded) return;
         setState(() {
           _timeLeftSec--;
-          if (_timeLeftSec <= 0) {
-            _endRush();
-          }
+          if (_timeLeftSec <= 0) _endRush();
         });
       });
     }
@@ -70,22 +95,55 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
     super.dispose();
   }
 
-  ChessPuzzle get _puzzle => _order[_idx % _order.length];
+  LichessPuzzleEntry get _puzzle => _order[_idx % _order.length];
 
-  void _loadPuzzle(int idx) {
+  Future<void> _loadPuzzle(int idx) async {
     _idx = idx;
-    _step = 0;
     _solved = false;
     _wrongFlash = false;
     _showHint = false;
     _lastFrom = null;
     _lastTo = null;
-    _pos = ChessPosition.fromFen(_puzzle.fen);
+    _setupMoveBusy = false;
+
+    final puz = _puzzle;
+    final startPos = ChessPosition.fromFen(puz.fen);
+
+    // Real Lichess puzzles store opponent's blunder move at movesUci[0]
+    if (puz.movesUci.length >= 2) {
+      final setupMv = startPos.parseUci(puz.movesUci[0]);
+      if (setupMv != null) {
+        _playerSide = startPos.turn.opposite;
+        setState(() {
+          _pos = startPos;
+          _step = 0;
+          _setupMoveBusy = true;
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 260));
+        if (!mounted || _idx != idx) return;
+        final played = _pos.makeMove(setupMv);
+        SoundService.instance.playMove(capture: played.captured != null, check: played.isCheck);
+        setState(() {
+          _lastFrom = played.move.from;
+          _lastTo = played.move.to;
+          _step = 1;
+          _setupMoveBusy = false;
+        });
+        return;
+      }
+    }
+
+    _playerSide = startPos.turn;
+    setState(() {
+      _pos = startPos;
+      _step = 0;
+    });
   }
 
   void _endRush() {
     _rushEnded = true;
     _timer?.cancel();
+    _timer = null;
     SoundService.instance.playGameEnd();
     final st = _storage.stats.value;
     if (_score > st.puzzleRushBest) {
@@ -94,8 +152,10 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
   }
 
   Future<void> _onMove(ChessMove move) async {
-    if (_solved || _rushEnded) return;
-    final expected = _puzzle.solutionUci[_step];
+    if (_solved || _rushEnded || _setupMoveBusy || _order.isEmpty) return;
+    if (_step >= _puzzle.movesUci.length) return;
+
+    final expected = _puzzle.movesUci[_step];
     final playedUci = move.toBoardUci;
     final matches = playedUci == expected ||
         move.toUci() == expected ||
@@ -108,9 +168,7 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
         _streak = 0;
         if (widget.rushMode) {
           _strikes++;
-          if (_strikes >= 3) {
-            _endRush();
-          }
+          if (_strikes >= 3) _endRush();
         }
       });
       if (!widget.rushMode) {
@@ -138,11 +196,11 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
       _wrongFlash = false;
     });
 
-    // If opponent reply exists in solution, play it automatically after a crisp delay
-    if (_step < _puzzle.solutionUci.length) {
-      await Future.delayed(const Duration(milliseconds: 380));
+    if (_step < _puzzle.movesUci.length) {
+      _setupMoveBusy = true;
+      await Future.delayed(const Duration(milliseconds: 360));
       if (!mounted) return;
-      final reply = _pos.parseUci(_puzzle.solutionUci[_step]);
+      final reply = _pos.parseUci(_puzzle.movesUci[_step]);
       if (reply != null) {
         final rp = _pos.makeMove(reply);
         SoundService.instance.playMove(capture: rp.captured != null, check: rp.isCheck);
@@ -150,11 +208,14 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
           _lastFrom = rp.move.from;
           _lastTo = rp.move.to;
           _step++;
+          _setupMoveBusy = false;
         });
+      } else {
+        _setupMoveBusy = false;
       }
     }
 
-    if (_step >= _puzzle.solutionUci.length) {
+    if (_step >= _puzzle.movesUci.length) {
       SoundService.instance.playPuzzleOk();
       final st = _storage.stats.value;
       _streak++;
@@ -167,19 +228,21 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
       setState(() => _solved = true);
 
       if (widget.rushMode && !_rushEnded) {
-        await Future.delayed(const Duration(milliseconds: 520));
+        await Future.delayed(const Duration(milliseconds: 480));
         if (mounted && !_rushEnded) {
-          setState(() => _loadPuzzle(_idx + 1));
+          _loadPuzzle(_idx + 1);
         }
       }
     }
   }
 
   List<BoardArrow> _hintArrows() {
-    if (!_showHint || _solved || _step >= _puzzle.solutionUci.length) return const [];
-    final m = _pos.parseUci(_puzzle.solutionUci[_step]);
+    if (!_showHint || _solved || _order.isEmpty || _step >= _puzzle.movesUci.length) {
+      return const [];
+    }
+    final m = _pos.parseUci(_puzzle.movesUci[_step]);
     if (m == null) return const [];
-    return [BoardArrow(from: m.from, to: m.to, colorArgb: 0xCC4CAF50, thickness: 1.1)];
+    return [BoardArrow(from: m.from, to: m.to, colorArgb: 0xCC4CAF50, thickness: 1.12)];
   }
 
   @override
@@ -191,11 +254,21 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
         final hr = settings.isCroatian;
         final mins = _timeLeftSec ~/ 60;
         final secs = _timeLeftSec % 60;
-        final sideToMove = ChessPosition.fromFen(_puzzle.fen).turn;
+
+        if (_loading || _order.isEmpty) {
+          return Scaffold(
+            appBar: AppBar(title: Text(widget.rushMode ? s.puzzleRush : s.tacticalPuzzles)),
+            body: const Center(child: CircularProgressIndicator()),
+          );
+        }
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(widget.rushMode ? s.puzzleRush : s.tacticalPuzzles),
+            title: Text(
+              widget.rushMode
+                  ? s.puzzleRush
+                  : '${s.tacticalPuzzles} (${_order.length})',
+            ),
             actions: [
               if (widget.rushMode)
                 Padding(
@@ -242,15 +315,8 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
                                 _strikes = 0;
                                 _rushEnded = false;
                                 _timeLeftSec = widget.rushDurationSec;
-                                _loadPuzzle(0);
                               });
-                              _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-                                if (!mounted || _rushEnded) return;
-                                setState(() {
-                                  _timeLeftSec--;
-                                  if (_timeLeftSec <= 0) _endRush();
-                                });
-                              });
+                              _applyFilter(_difficulty, startTimer: true);
                             },
                             icon: const Icon(Icons.replay_rounded),
                             label: Text(hr ? 'Ponovi Puzzle Rush' : 'Play Again'),
@@ -264,7 +330,20 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Status pills
+                        if (!widget.rushMode) ...[
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _diffChip('all', hr ? 'Sve' : 'All'),
+                                _diffChip('easy', hr ? 'Lako (<1100)' : 'Easy'),
+                                _diffChip('medium', hr ? 'Srednje' : 'Medium'),
+                                _diffChip('hard', hr ? 'Teško (>1650)' : 'Hard'),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
                         Row(
                           children: [
                             if (widget.rushMode) ...[
@@ -296,14 +375,13 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                '${_puzzle.theme(hr)} · ${_puzzle.rating}',
+                                '${_puzzle.primaryThemeLabel(hr)} · ${_puzzle.rating}',
                                 style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 8),
-                        // Feedback banner
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
@@ -325,37 +403,26 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
                                 : (_wrongFlash
                                     ? s.puzzleWrong
                                     : (hr
-                                        ? '${sideToMove == Side.white ? "Bijeli" : "Crni"} na potezu — pronađi najbolji potez!'
-                                        : '${sideToMove == Side.white ? "White" : "Black"} to move — find the winning tactic!')),
+                                        ? '${_playerSide == Side.white ? "Bijeli" : "Crni"} na potezu — pronađi najbolji potez! (#${_puzzle.id})'
+                                        : '${_playerSide == Side.white ? "White" : "Black"} to move — find the best move! (#${_puzzle.id})')),
                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                           ),
                         ),
                         const SizedBox(height: 8),
                         ChessBoardWidget(
                           position: _pos,
-                          orientation: sideToMove,
+                          orientation: _playerSide,
                           theme: BoardThemeConfig.byId(settings.boardThemeId),
                           pieceStyle: PieceStyle.byId(settings.pieceStyleId),
                           showCoords: settings.showCoords,
                           showLegalMoves: settings.showLegalMoves,
-                          interactive: !_solved && !_rushEnded,
+                          interactive: !_solved && !_rushEnded && !_setupMoveBusy,
+                          allowedSide: _playerSide,
                           lastMoveFrom: _lastFrom,
                           lastMoveTo: _lastTo,
                           arrows: _hintArrows(),
                           onMove: _onMove,
                         ),
-                        if (_showHint && !_solved) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceHigh,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(_puzzle.hint(hr),
-                                style: const TextStyle(fontSize: 12.5)),
-                          ),
-                        ],
                         const SizedBox(height: 10),
                         if (!widget.rushMode)
                           Row(
@@ -372,7 +439,7 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: ElevatedButton.icon(
-                                  onPressed: () => setState(() => _loadPuzzle(_idx + 1)),
+                                  onPressed: () => _loadPuzzle(_idx + 1),
                                   icon: const Icon(Icons.navigate_next_rounded),
                                   label: Text(s.nextPuzzle),
                                 ),
@@ -386,6 +453,19 @@ class _PuzzlesScreenState extends State<PuzzlesScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _diffChip(String id, String label) {
+    final sel = _difficulty == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(label, style: const TextStyle(fontSize: 11.5)),
+        selected: sel,
+        visualDensity: VisualDensity.compact,
+        onSelected: (_) => setState(() => _applyFilter(id)),
+      ),
     );
   }
 }

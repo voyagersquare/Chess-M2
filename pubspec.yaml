@@ -1,7 +1,7 @@
 name: chess_m2
 description: "Chess M2 - Offline Chess, Coaching & Analysis powered by Stockfish 19"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.0
@@ -24,4 +24,8 @@ flutter:
     - assets/pieces/cburnett/
     - assets/pieces/merida/
     - assets/licenses/
+    - assets/openings/
+    - assets/books/
+    - assets/puzzles/
+
 

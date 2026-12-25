@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'core/chess_types.dart';
+import 'data/opening_database_service.dart';
 import 'data/storage_service.dart';
 import 'engine/stockfish_service.dart';
 import 'l10n/app_strings.dart';
@@ -22,11 +23,12 @@ Future<void> main() async {
 
   await StorageService.instance.init();
   final settings = StorageService.instance.settings.value;
-  // Launch native Stockfish 19 ARM64 process asynchronously without blocking first frame
+  // Launch native Stockfish 19 ARM64 process & load GM opening books asynchronously
   StockfishService.instance.initialize(
     threads: settings.sfThreads,
     hashMb: settings.sfHashMb,
   );
+  OpeningDatabaseService.instance.ensureLoaded();
 
   runApp(const ChessM2App());
 }

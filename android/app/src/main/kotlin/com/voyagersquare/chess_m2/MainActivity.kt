@@ -5,14 +5,28 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.util.ArrayDeque
 
 class MainActivity : FlutterActivity() {
     private val methodChannelName = "com.voyagersquare.chess_m2/native"
     private val eventChannelName = "com.voyagersquare.chess_m2/stockfish_stream"
 
     private var eventSink: EventChannel.EventSink? = null
+    private val pendingEvents = ArrayDeque<Map<String, String>>()
     private var stockfish: StockfishProcess? = null
     private var soundManager: SoundManager? = null
+
+    private fun emitEvent(event: Map<String, String>) {
+        val sink = eventSink
+        if (sink != null) {
+            sink.success(event)
+        } else {
+            synchronized(pendingEvents) {
+                if (pendingEvents.size >= 500) pendingEvents.removeFirst()
+                pendingEvents.addLast(event)
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -21,10 +35,10 @@ class MainActivity : FlutterActivity() {
         stockfish = StockfishProcess(
             context = this,
             onLine = { line ->
-                eventSink?.success(mapOf("type" to "line", "data" to line))
+                emitEvent(mapOf("type" to "line", "data" to line))
             },
             onStateChange = { state ->
-                eventSink?.success(mapOf("type" to "state", "data" to state))
+                emitEvent(mapOf("type" to "state", "data" to state))
             }
         )
 
@@ -32,6 +46,16 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
+                    if (events != null) {
+                        val buffered = synchronized(pendingEvents) {
+                            val list = pendingEvents.toList()
+                            pendingEvents.clear()
+                            list
+                        }
+                        for (ev in buffered) {
+                            events.success(ev)
+                        }
+                    }
                 }
 
                 override fun onCancel(arguments: Any?) {
@@ -46,6 +70,7 @@ class MainActivity : FlutterActivity() {
                     "sfStart" -> result.success(stockfish?.start() ?: false)
                     "sfStop" -> {
                         stockfish?.stop()
+                        synchronized(pendingEvents) { pendingEvents.clear() }
                         result.success(true)
                     }
                     "sfSend" -> {

@@ -107,8 +107,67 @@ class SettingsScreen extends StatelessWidget {
                           Text(
                             'SFNNv16 NNUE · ABI: ${st.primaryAbi} · Cores: ${st.cpuCores}'
                             '${st.androidVersion.isNotEmpty ? ' · Android ${st.androidVersion}' : ''}'
-                            '${st.deviceModel.isNotEmpty ? '\n${st.deviceModel}' : ''}',
-                            style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary, height: 1.4),
+                            '${st.deviceModel.isNotEmpty ? '\n${st.deviceModel}' : ''}'
+                            '${st.lastError != null && st.lastError!.isNotEmpty ? '\n⚠ ${st.lastError}' : ''}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: st.lastError != null && st.lastError!.isNotEmpty
+                                  ? AppColors.warning
+                                  : AppColors.textSecondary,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final ok = await sf.restart();
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(ok
+                                            ? (hr ? 'Stockfish 19 je aktivan!' : 'Stockfish 19 is active!')
+                                            : (hr ? 'Nije uspjelo — otvori Log za detalje.' : 'Failed — open Log for details.')),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                                  label: Text(hr ? 'Pokreni SF19' : 'Restart SF19', style: const TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final diag = await sf.fetchDiagnostics();
+                                  if (!context.mounted) return;
+                                  final logs = (diag['recentLog'] as List<dynamic>? ?? []).join('\n');
+                                  showDialog<void>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      backgroundColor: AppColors.surface,
+                                      title: const Text('Stockfish 19 Log'),
+                                      content: SizedBox(
+                                        width: double.maxFinite,
+                                        height: 300,
+                                        child: SingleChildScrollView(
+                                          child: Text(
+                                            'Path: ${diag['binaryPath']}\nSize: ${diag['sizeBytes']} B\nError: ${diag['lastError']}\n\n$logs',
+                                            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                          ),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.bug_report_outlined, size: 16),
+                                label: const Text('Log', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
                           ),
                           const Divider(height: 18),
                           Row(

@@ -75,6 +75,7 @@ class EngineEvaluation {
 }
 
 enum MoveClassification {
+  book,
   brilliant,
   best,
   good,
@@ -83,6 +84,7 @@ enum MoveClassification {
   blunder;
 
   String get symbol => switch (this) {
+        MoveClassification.book => '📖',
         MoveClassification.brilliant => '!!',
         MoveClassification.best => '★',
         MoveClassification.good => '✓',
@@ -92,6 +94,7 @@ enum MoveClassification {
       };
 
   int get colorArgb => switch (this) {
+        MoveClassification.book => 0xFFA88B63,
         MoveClassification.brilliant => 0xFF26C6DA,
         MoveClassification.best => 0xFF81B64C,
         MoveClassification.good => 0xFF97AF8B,
@@ -101,6 +104,7 @@ enum MoveClassification {
       };
 
   String label(bool hr) => switch (this) {
+        MoveClassification.book => hr ? 'Teorija (Book)' : 'Book Move',
         MoveClassification.brilliant => hr ? 'Briljantno' : 'Brilliant',
         MoveClassification.best => hr ? 'Najbolje' : 'Best',
         MoveClassification.good => hr ? 'Dobro' : 'Good',
@@ -216,6 +220,9 @@ class EngineStatus {
   final int threads;
   final int hashMb;
   final String? lastError;
+  final List<String> recentLog;
+  final String? binaryPath;
+  final int sizeBytes;
 
   const EngineStatus({
     this.nativeAvailable = false,
@@ -229,6 +236,9 @@ class EngineStatus {
     this.threads = 2,
     this.hashMb = 32,
     this.lastError,
+    this.recentLog = const [],
+    this.binaryPath,
+    this.sizeBytes = 0,
   });
 
   EngineStatus copyWith({
@@ -243,6 +253,10 @@ class EngineStatus {
     int? threads,
     int? hashMb,
     String? lastError,
+    bool clearError = false,
+    List<String>? recentLog,
+    String? binaryPath,
+    int? sizeBytes,
   }) =>
       EngineStatus(
         nativeAvailable: nativeAvailable ?? this.nativeAvailable,
@@ -255,6 +269,9 @@ class EngineStatus {
         cpuCores: cpuCores ?? this.cpuCores,
         threads: threads ?? this.threads,
         hashMb: hashMb ?? this.hashMb,
-        lastError: lastError,
+        lastError: clearError ? null : (lastError ?? this.lastError),
+        recentLog: recentLog ?? this.recentLog,
+        binaryPath: binaryPath ?? this.binaryPath,
+        sizeBytes: sizeBytes ?? this.sizeBytes,
       );
 }

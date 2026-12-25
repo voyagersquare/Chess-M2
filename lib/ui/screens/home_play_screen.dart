@@ -6,6 +6,7 @@ import '../../core/chess960.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../core/pgn_codec.dart';
+import '../../data/opening_database_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/coach_analyzer.dart';
 import '../../engine/engine_models.dart';
@@ -18,6 +19,7 @@ import '../widgets/coach_banner.dart';
 import '../widgets/eval_bar.dart';
 import '../widgets/move_list_bar.dart';
 import '../widgets/multi_pv_panel.dart';
+import '../widgets/opening_book_panel.dart';
 import '../widgets/player_bar.dart';
 
 class GameLaunchRequest {
@@ -84,11 +86,12 @@ const _kTimeControls = <_TimeControl>[
 class _HomePlayScreenState extends State<HomePlayScreen> {
   final _storage = StorageService.instance;
   final _sf = StockfishService.instance;
+  final _bookDb = OpeningDatabaseService.instance;
 
   String _initialFen = ChessPosition.startFen;
   ChessPosition _position = ChessPosition.initial();
   final List<PlayedMove> _moves = [];
-  int _viewIndex = -1; // -1 = start, moves.length - 1 = live tip
+  int _viewIndex = -1;
 
   // Game setup state
   bool _passAndPlay = false;
@@ -97,8 +100,11 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   int? _chess960Id;
   Side _humanSide = Side.white;
   Side _orientation = Side.white;
-  int? _targetElo = 1500; // null = MAX Stockfish 19 (3650+)
-  _TimeControl _timeControl = _kTimeControls[5]; // 10+0 default
+  int? _targetElo = 1500;
+  _TimeControl _timeControl = _kTimeControls[5];
+
+  // Unlimited Premoves queue
+  final List<ChessMove> _premoves = [];
 
   // Clock state
   int? _whiteClockMs;
@@ -113,16 +119,20 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   bool _savedCurrentGame = false;
   int _sessionId = 0;
 
-  // Live analysis & coaching
+  // Live analysis, book, blunder alerts & coaching
   EngineEvaluation? _liveEval;
   final Map<int, MoveReviewItem> _reviewsByPly = {};
   bool _showHintArrow = false;
+  String? _bookArrowUci;
   CoachInsight? _coachInsight;
+  EcoOpeningInfo? _currentOpening;
+  bool _showBookPanel = false; // Toggle between Engine Multi-PV & Opening Book panel
 
   @override
   void initState() {
     super.initState();
     widget.launchNotifier.addListener(_onExternalLaunch);
+    _bookDb.ensureLoaded();
     _startNewGame(
       initialFen: ChessPosition.startFen,
       chess960: false,
@@ -172,6 +182,9 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     return _moves[_viewIndex];
   }
 
+  List<String> get _displayedSanMoves =>
+      _viewIndex < 0 ? const [] : _moves.take(_viewIndex + 1).map((m) => m.san).toList();
+
   Future<void> _startNewGame({
     required String initialFen,
     required bool chess960,
@@ -192,6 +205,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       _initialFen = pos.fen;
       _position = pos;
       _moves.clear();
+      _premoves.clear();
       _viewIndex = -1;
       _chess960 = pos.chess960;
       _chess960Id = chess960Id;
@@ -210,6 +224,8 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       _liveEval = null;
       _reviewsByPly.clear();
       _showHintArrow = false;
+      _bookArrowUci = null;
+      _currentOpening = null;
       _coachInsight = CoachAnalyzer.explainCurrentPosition(
         pos: pos,
         eval: null,
@@ -260,6 +276,38 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     });
   }
 
+  void _showBlunderToast(MoveReviewItem rev) {
+    if (!mounted) return;
+    final hr = _storage.settings.value.isCroatian;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 4),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Color(rev.classification.colorArgb),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        content: Text(
+          '${rev.classification.symbol} ${rev.classification.label(hr)}: ${rev.san} — ${hr ? "Bolje:" : "Best:"} ${rev.bestMoveSan}',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5),
+        ),
+        action: SnackBarAction(
+          label: hr ? 'VRATI' : 'UNDO',
+          textColor: Colors.white,
+          onPressed: _undoMove,
+        ),
+      ),
+    );
+  }
+
+  void _updateOpeningDetection() {
+    if (_chess960) {
+      _currentOpening = null;
+      return;
+    }
+    _currentOpening = _bookDb.identifyBySanMoves(_moves.map((m) => m.san).toList());
+  }
+
   Future<void> _onHumanMove(ChessMove move) async {
     if (_outcome.isOver || _engineThinking || !_isAtTip) return;
     if (!_passAndPlay && _position.turn != _humanSide) return;
@@ -267,6 +315,8 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     final sid = _sessionId;
     final prevEval = _liveEval;
     final movedSide = _position.turn;
+    final posBefore = _position.clone();
+    final isBook = !_chess960 && _bookDb.isBookMove(posBefore, move.toBoardUci);
 
     PlayedMove played;
     try {
@@ -275,7 +325,6 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       return;
     }
 
-    // Add increment
     if (_timeControl.incMs > 0) {
       if (movedSide == Side.white && _whiteClockMs != null) {
         _whiteClockMs = _whiteClockMs! + _timeControl.incMs;
@@ -288,6 +337,8 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       _moves.add(played);
       _viewIndex = _moves.length - 1;
       _showHintArrow = false;
+      _bookArrowUci = null;
+      _updateOpeningDetection();
     });
 
     await SoundService.instance.playMove(
@@ -307,11 +358,15 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
 
     if (_passAndPlay) {
       if (_storage.settings.value.liveCoach || _storage.settings.value.showMultiPv) {
-        unawaited(_analyzeAndCompareMove(sid, played, prevEval));
+        unawaited(_analyzeAndCompareMove(sid, played, prevEval, isBook: isBook));
       }
     } else {
-      // Optionally assess blunder after player move while engine searches reply
-      unawaited(_triggerEngineMove(sid, humanMoveJustPlayed: played, prevEval: prevEval));
+      unawaited(_triggerEngineMove(
+        sid,
+        humanMoveJustPlayed: played,
+        prevEval: prevEval,
+        humanMoveIsBook: isBook,
+      ));
     }
   }
 
@@ -343,28 +398,44 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   Future<void> _analyzeAndCompareMove(
     int sid,
     PlayedMove played,
-    EngineEvaluation? prevEval,
-  ) async {
+    EngineEvaluation? prevEval, {
+    bool isBook = false,
+  }) async {
     try {
+      // Ensure pre-move evaluation exists so blunder/mistake alerts ALWAYS fire!
+      EngineEvaluation? beforeEval = (prevEval != null && prevEval.fen == played.fenBefore)
+          ? prevEval
+          : null;
+      if (beforeEval == null && _storage.settings.value.liveCoach) {
+        beforeEval = await _sf.evaluatePosition(
+          fen: played.fenBefore,
+          chess960: _chess960,
+          multiPv: 1,
+          movetimeMs: 260,
+        );
+      }
+
       final afterEval = await _sf.evaluatePosition(
         fen: played.fenAfter,
         chess960: _chess960,
         multiPv: 3,
-        movetimeMs: 550,
+        movetimeMs: 520,
       );
       if (!mounted || sid != _sessionId) return;
 
       MoveReviewItem? review;
-      if (prevEval != null && prevEval.fen == played.fenBefore) {
+      if (beforeEval != null) {
         review = CoachAnalyzer.buildMoveReview(
           move: played,
-          evalBefore: prevEval,
+          evalBefore: beforeEval,
           evalAfter: afterEval,
           chess960: _chess960,
+          isBookMove: isBook,
         );
         _reviewsByPly[played.ply] = review;
         if (review.classification.isAlert && _storage.settings.value.liveCoach) {
           SoundService.instance.playBlunder();
+          _showBlunderToast(review);
         }
       }
 
@@ -384,33 +455,44 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     int sid, {
     PlayedMove? humanMoveJustPlayed,
     EngineEvaluation? prevEval,
+    bool humanMoveIsBook = false,
   }) async {
     if (_outcome.isOver) return;
     setState(() => _engineThinking = true);
 
     try {
-      // Quick Stockfish eval check for Instant Blunder Alert if we have a pre-eval
       MoveReviewItem? humanReview;
-      if (humanMoveJustPlayed != null &&
-          _storage.settings.value.liveCoach &&
-          prevEval != null &&
-          prevEval.fen == humanMoveJustPlayed.fenBefore) {
+      if (humanMoveJustPlayed != null && _storage.settings.value.liveCoach) {
+        // Always ensure we have a pre-move eval so Blunder & Mistake alerts NEVER miss!
+        EngineEvaluation? beforeEval =
+            (prevEval != null && prevEval.fen == humanMoveJustPlayed.fenBefore)
+                ? prevEval
+                : null;
+        beforeEval ??= await _sf.evaluatePosition(
+          fen: humanMoveJustPlayed.fenBefore,
+          chess960: _chess960,
+          multiPv: 1,
+          movetimeMs: 220,
+        );
         final quickEval = await _sf.evaluatePosition(
           fen: humanMoveJustPlayed.fenAfter,
           chess960: _chess960,
           multiPv: 1,
-          movetimeMs: 320,
+          movetimeMs: 280,
         );
         if (!mounted || sid != _sessionId) return;
+
         humanReview = CoachAnalyzer.buildMoveReview(
           move: humanMoveJustPlayed,
-          evalBefore: prevEval,
+          evalBefore: beforeEval,
           evalAfter: quickEval,
           chess960: _chess960,
+          isBookMove: humanMoveIsBook,
         );
         _reviewsByPly[humanMoveJustPlayed.ply] = humanReview;
         if (humanReview.classification.isAlert) {
           SoundService.instance.playBlunder();
+          _showBlunderToast(humanReview);
         }
         setState(() {
           _liveEval = quickEval;
@@ -423,66 +505,145 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
         });
       }
 
-      // Think time tuned for snappy Honor X8 response
-      final thinkMs = _targetElo == null
-          ? 850
-          : (_targetElo! >= 2400 ? 680 : (_targetElo! >= 1600 ? 500 : 350));
+      // Check GM 2530+ Opening Book for instant authentic Book Move replies (only at Elo >= 1500 or MAX)
+      String chosenUci = '';
+      bool engineUsedBook = false;
+      EngineEvaluation? engineEval;
 
-      final res = await _sf.findBestMove(
-        fen: _position.fen,
-        chess960: _chess960,
-        targetElo: _targetElo,
-        movetimeMs: thinkMs,
-      );
+      if (!_chess960 && (_targetElo == null || _targetElo! >= 1500) && _moves.length < 24) {
+        await _bookDb.ensureLoaded();
+        final bookRes = _bookDb.lookupOfflineBook(
+          _position,
+          playedSanMoves: _moves.map((m) => m.san).toList(),
+          bookId: 'gm2001',
+        );
+        if (bookRes.moves.isNotEmpty) {
+          final topCandidates = bookRes.moves.take(3).toList();
+          final totalW = topCandidates.fold<int>(0, (acc, e) => acc + e.total);
+          var pick = Random().nextInt(max(1, totalW));
+          for (final c in topCandidates) {
+            pick -= c.total;
+            if (pick < 0) {
+              chosenUci = c.uci;
+              engineUsedBook = true;
+              break;
+            }
+          }
+          if (chosenUci.isEmpty) {
+            chosenUci = topCandidates.first.uci;
+            engineUsedBook = true;
+          }
+          // Brief natural feel pause so player sees their own move & premove queue
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+        }
+      }
+
+      if (chosenUci.isEmpty) {
+        final thinkMs = _targetElo == null
+            ? 850
+            : (_targetElo! >= 2400 ? 680 : (_targetElo! >= 1600 ? 500 : 360));
+        final res = await _sf.findBestMove(
+          fen: _position.fen,
+          chess960: _chess960,
+          targetElo: _targetElo,
+          movetimeMs: thinkMs,
+        );
+        chosenUci = res.bestMoveUci;
+        engineEval = res.evaluation;
+      }
+
       if (!mounted || sid != _sessionId || _outcome.isOver) return;
 
-      final engineMove = _position.parseUci(res.bestMoveUci);
+      final engineMove = _position.parseUci(chosenUci);
       if (engineMove == null) {
         final fallback = _position.generateLegalMoves();
-        if (fallback.isEmpty) return;
+        if (fallback.isEmpty) {
+          setState(() => _engineThinking = false);
+          return;
+        }
         final played = _position.makeMove(fallback.first);
         setState(() {
           _moves.add(played);
           _viewIndex = _moves.length - 1;
           _engineThinking = false;
+          _updateOpeningDetection();
         });
-        return;
-      }
-
-      final aiSide = _position.turn;
-      final played = _position.makeMove(engineMove);
-      if (_timeControl.incMs > 0) {
-        if (aiSide == Side.white && _whiteClockMs != null) {
-          _whiteClockMs = _whiteClockMs! + _timeControl.incMs;
-        } else if (aiSide == Side.black && _blackClockMs != null) {
-          _blackClockMs = _blackClockMs! + _timeControl.incMs;
+      } else {
+        final aiSide = _position.turn;
+        final played = _position.makeMove(engineMove);
+        if (_timeControl.incMs > 0) {
+          if (aiSide == Side.white && _whiteClockMs != null) {
+            _whiteClockMs = _whiteClockMs! + _timeControl.incMs;
+          } else if (aiSide == Side.black && _blackClockMs != null) {
+            _blackClockMs = _blackClockMs! + _timeControl.incMs;
+          }
         }
+        if (engineUsedBook) {
+          _reviewsByPly[played.ply] = MoveReviewItem(
+            ply: played.ply,
+            san: played.san,
+            uci: played.uci,
+            fenBefore: played.fenBefore,
+            fenAfter: played.fenAfter,
+            isWhite: played.piece.side == Side.white,
+            evalBeforeCp: 0,
+            evalAfterCp: 0,
+            winPctLoss: 0,
+            accuracy: 100,
+            classification: MoveClassification.book,
+            bestMoveUci: played.uci,
+            bestMoveSan: played.san,
+            explanationHr: 'Teorijski potez (GM 2530+ Book).',
+            explanationEn: 'Book move (GM 2530+ database).',
+          );
+        }
+
+        setState(() {
+          _moves.add(played);
+          _viewIndex = _moves.length - 1;
+          _engineThinking = false;
+          if (engineEval != null) _liveEval = engineEval;
+          _showHintArrow = false;
+          _bookArrowUci = null;
+          _updateOpeningDetection();
+        });
+
+        await SoundService.instance.playMove(
+          capture: played.captured != null,
+          check: played.isCheck,
+          castle: played.move.isCastle,
+          promote: played.move.promotion != null,
+        );
       }
-
-      setState(() {
-        _moves.add(played);
-        _viewIndex = _moves.length - 1;
-        _engineThinking = false;
-        _liveEval = res.evaluation;
-        _showHintArrow = false;
-      });
-
-      await SoundService.instance.playMove(
-        capture: played.captured != null,
-        check: played.isCheck,
-        castle: played.move.isCastle,
-        promote: played.move.promotion != null,
-      );
 
       _ensureClockRunning();
 
       final outcome = _position.evaluateOutcome();
       if (outcome.isOver) {
+        _premoves.clear();
         _finishGame(outcome);
         return;
       }
 
-      // Compute fresh Multi-PV eval for the player's next turn (hint arrows + live coach!)
+      // **UNLIMITED PREMOVE EXECUTION**: fire queued premove #1 instantaneously!
+      if (_premoves.isNotEmpty) {
+        final nextPm = _premoves.removeAt(0);
+        final legalMatch = _position.parseUci(nextPm.toBoardUci) ??
+            _position.parseUci(nextPm.toUci(chess960: _chess960));
+        if (legalMatch != null) {
+          setState(() {});
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          if (mounted && sid == _sessionId) {
+            await _onHumanMove(legalMatch);
+          }
+          return;
+        } else {
+          // Illegal premove after opponent's move — clear entire queue cleanly
+          setState(() => _premoves.clear());
+        }
+      }
+
+      // Compute fresh Multi-PV eval for the player's next turn
       if (_storage.settings.value.liveCoach || _storage.settings.value.showMultiPv) {
         final keepAlert = humanReview != null && humanReview.classification.isAlert
             ? humanReview
@@ -518,6 +679,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   void _finishGame(GameOutcome outcome) {
     _clockTimer?.cancel();
     _clockTimer = null;
+    _premoves.clear();
     _sf.stopSearch();
     setState(() {
       _outcome = outcome;
@@ -631,6 +793,56 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     );
   }
 
+  void _showEngineDiagnosticsDialog() async {
+    final diag = await _sf.fetchDiagnostics();
+    if (!mounted) return;
+    final hr = _storage.settings.value.isCroatian;
+    final logs = (diag['recentLog'] as List<dynamic>? ?? []).join('\n');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(diag['engineName'].toString()),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Text(
+              'Running: ${diag['running']}\n'
+              'Fallback: ${diag['usingFallback']}\n'
+              'Native available: ${diag['nativeAvailable']}\n'
+              'Size: ${((diag['sizeBytes'] as int? ?? 0) / 1048576).toStringAsFixed(1)} MB\n'
+              'ABI: ${diag['primaryAbi']} · Android ${diag['androidVersion']}\n'
+              'Device: ${diag['deviceModel']} (${diag['cpuCores']} cores)\n'
+              'Path: ${diag['binaryPath']}\n'
+              'Error: ${diag['lastError']}\n\n'
+              '--- LOG ---\n${logs.isEmpty ? "(empty)" : logs}',
+              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, height: 1.35),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_s.close)),
+          ElevatedButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final ok = await _sf.restart();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(ok
+                      ? (hr ? 'Stockfish 19 uspješno pokrenut!' : 'Stockfish 19 restarted!')
+                      : (hr ? 'Greška pokretanja — provjeri log u Postavkama.' : 'Restart failed — check log in Settings.')),
+                ),
+              );
+            },
+            icon: const Icon(Icons.refresh_rounded, size: 17),
+            label: Text(hr ? 'Pokreni SF19' : 'Restart SF19'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openCurrentInReview({bool autoAnalyze = false}) {
     final whiteName = _passAndPlay
         ? _s.white
@@ -652,8 +864,9 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   }
 
   void _undoMove() {
-    if (_moves.isEmpty || _engineThinking) return;
+    if (_moves.isEmpty) return;
     _sessionId++;
+    _sf.stopSearch();
     final removeCount = (!_passAndPlay && _moves.length >= 2 && _position.turn == _humanSide)
         ? 2
         : 1;
@@ -667,11 +880,15 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       _moves
         ..clear()
         ..addAll(kept);
+      _premoves.clear();
       _position = rebuilt;
       _viewIndex = _moves.length - 1;
       _outcome = const GameOutcome(GameTermination.ongoing);
+      _engineThinking = false;
       _savedCurrentGame = false;
       _showHintArrow = false;
+      _bookArrowUci = null;
+      _updateOpeningDetection();
     });
     _analyzeCurrentPosition(_sessionId);
   }
@@ -702,13 +919,20 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
 
   List<BoardArrow> _buildArrows(AppSettings settings) {
     final arrows = <BoardArrow>[];
+    final pos = _displayedPosition;
+
+    if (_bookArrowUci != null) {
+      final bm = pos.parseUci(_bookArrowUci!);
+      if (bm != null) {
+        arrows.add(BoardArrow(from: bm.from, to: bm.to, colorArgb: 0xDDE9C46A, thickness: 1.08));
+      }
+    }
+
     if (!settings.showArrows && !_showHintArrow) return arrows;
 
-    final pos = _displayedPosition;
     final last = _displayedLastMove;
     final lastReview = last != null ? _reviewsByPly[last.ply] : null;
 
-    // Blunder correction arrow (orange/green)
     if (last != null &&
         lastReview != null &&
         lastReview.classification.isAlert &&
@@ -721,12 +945,11 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           from: bm.from,
           to: bm.to,
           colorArgb: 0xCC26C6DA,
-          thickness: 1.0,
+          thickness: 1.05,
         ));
       }
     }
 
-    // Hint / Multi-PV candidate arrows
     if ((_showHintArrow || (settings.showMultiPv && settings.showArrows)) &&
         _isAtTip &&
         _liveEval != null &&
@@ -753,7 +976,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
     bool passAndPlay = _passAndPlay;
     bool flipTop = _flipTopPieces;
     bool chess960 = _chess960;
-    int colorChoice = _humanSide == Side.white ? 0 : 1; // 0=W, 1=B, 2=Random
+    int colorChoice = _humanSide == Side.white ? 0 : 1;
     bool maxMode = _targetElo == null;
     double eloVal = (_targetElo ?? 2000).toDouble().clamp(400, 3190);
     _TimeControl tc = _timeControl;
@@ -786,12 +1009,9 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    s.newGame,
-                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                  ),
+                  Text(s.newGame,
+                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 14),
-                  // Mode: Engine vs Pass & Play
                   SegmentedButton<bool>(
                     segments: [
                       ButtonSegment(
@@ -809,7 +1029,6 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                     onSelectionChanged: (v) => setSheet(() => passAndPlay = v.first),
                   ),
                   const SizedBox(height: 12),
-                  // Variant: Standard vs Chess960
                   SegmentedButton<bool>(
                     segments: [
                       ButtonSegment(value: false, label: Text(s.standard)),
@@ -954,6 +1173,12 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           onTap: _showNewGameSheet,
         ),
         _ActionIcon(
+          icon: Icons.menu_book_rounded,
+          label: s.hr ? 'Knjiga' : 'Book',
+          active: _showBookPanel,
+          onTap: () => setState(() => _showBookPanel = !_showBookPanel),
+        ),
+        _ActionIcon(
           icon: Icons.lightbulb_outline_rounded,
           label: s.hint,
           active: _showHintArrow,
@@ -967,17 +1192,12 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
         _ActionIcon(
           icon: Icons.undo_rounded,
           label: s.undo,
-          onTap: _moves.isNotEmpty && !_engineThinking ? _undoMove : null,
+          onTap: _moves.isNotEmpty ? _undoMove : null,
         ),
         _ActionIcon(
           icon: Icons.screen_rotation_alt_rounded,
           label: s.flip,
           onTap: () => setState(() => _orientation = _orientation.opposite),
-        ),
-        _ActionIcon(
-          icon: Icons.analytics_outlined,
-          label: s.review,
-          onTap: _moves.isNotEmpty ? () => _openCurrentInReview(autoAnalyze: true) : null,
         ),
         _ActionIcon(
           icon: Icons.flag_outlined,
@@ -986,6 +1206,27 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
         ),
       ],
     );
+  }
+
+  Widget _buildEngineOrBookPanel(ChessPosition pos, AppSettings settings) {
+    if (_showBookPanel) {
+      return OpeningBookPanel(
+        position: pos,
+        playedSanMoves: _displayedSanMoves,
+        hr: settings.isCroatian,
+        allowPlayMove: _isAtTip && !_outcome.isOver && !_engineThinking,
+        onHighlightUci: (uci) => setState(() => _bookArrowUci = uci),
+        onSelectMove: _onHumanMove,
+      );
+    }
+    if (settings.showMultiPv) {
+      return MultiPvPanel(
+        position: pos,
+        evaluation: _liveEval,
+        hr: settings.isCroatian,
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   @override
@@ -1014,7 +1255,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
               ? (_chess960 ? '960 #${_chess960Id ?? ''}' : 'Local')
               : (isEngine
                   ? (_targetElo == null ? 'MAX' : '$_targetElo Elo')
-                  : (_chess960 ? '960 #${_chess960Id ?? ''}' : s.white == name ? 'W' : 'Player'));
+                  : (_chess960 ? '960 #${_chess960Id ?? ''}' : 'Player'));
           return PlayerBar(
             name: name,
             subtitle: sub,
@@ -1043,28 +1284,27 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           lastMoveBadge: settings.liveCoach ? lastBadge : null,
           arrows: _buildArrows(settings),
           flipTopPieces: _passAndPlay && _flipTopPieces,
+          allowPremoves: !_passAndPlay && !_outcome.isOver && _isAtTip,
+          premoves: _premoves,
+          onQueuePremove: (pm) {
+            SoundService.instance.playMove();
+            setState(() => _premoves.add(pm));
+          },
+          onClearPremoves: () => setState(() => _premoves.clear()),
           onMove: _onHumanMove,
         );
 
         return SafeArea(
           child: OrientationBuilder(
             builder: (_, orientation) {
-              // Responsive Split Layout in landscape/tablet!
               if (orientation == Orientation.landscape) {
                 return Padding(
                   padding: const EdgeInsets.all(8),
                   child: Row(
                     children: [
-                      EvalBar(
-                        eval: _liveEval,
-                        orientation: _orientation,
-                        horizontal: false,
-                      ),
+                      EvalBar(eval: _liveEval, orientation: _orientation, horizontal: false),
                       const SizedBox(width: 6),
-                      Expanded(
-                        flex: 6,
-                        child: Center(child: boardWidget),
-                      ),
+                      Expanded(flex: 6, child: Center(child: boardWidget)),
                       const SizedBox(width: 10),
                       Expanded(
                         flex: 5,
@@ -1072,14 +1312,32 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             barFor(topSide),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
+                            if (_currentOpening != null)
+                              Text(
+                                '📖 ${_currentOpening!.eco} · ${_currentOpening!.name}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.gold,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            if (_premoves.isNotEmpty)
+                              _PremoveChip(
+                                count: _premoves.length,
+                                hr: settings.isCroatian,
+                                onClear: () => setState(() => _premoves.clear()),
+                              ),
+                            const SizedBox(height: 4),
                             if (settings.liveCoach)
                               CoachBanner(
                                 insight: _coachInsight,
                                 hr: settings.isCroatian,
                                 onShowHint: () => setState(() => _showHintArrow = !_showHintArrow),
                               ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             MoveListBar(
                               moves: _moves,
                               currentIndex: _viewIndex,
@@ -1089,22 +1347,15 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                               },
                               onSelectIndex: (idx) => setState(() => _viewIndex = idx),
                             ),
-                            if (settings.showMultiPv) ...[
-                              const SizedBox(height: 6),
-                              Expanded(
-                                child: SingleChildScrollView(
-                                  child: MultiPvPanel(
-                                    position: pos,
-                                    evaluation: _liveEval,
-                                    hr: settings.isCroatian,
-                                  ),
-                                ),
+                            const SizedBox(height: 5),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: _buildEngineOrBookPanel(pos, settings),
                               ),
-                            ] else
-                              const Spacer(),
-                            const SizedBox(height: 6),
+                            ),
+                            const SizedBox(height: 5),
                             barFor(bottomSide),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             _buildBoardActions(settings),
                           ],
                         ),
@@ -1114,13 +1365,12 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                 );
               }
 
-              // Honor X8 6.7" Portrait Layout: Full-width crisp board + compact cards!
+              // Portrait Honor X8 6.7" layout
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Top compact header with active engine badge
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                    padding: const EdgeInsets.fromLTRB(12, 6, 8, 3),
                     child: Row(
                       children: [
                         const Icon(Icons.shield_moon_rounded,
@@ -1128,36 +1378,33 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                         const SizedBox(width: 6),
                         const Text(
                           'Chess M2',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.2,
-                          ),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(width: 8),
-                        ValueListenableBuilder<EngineStatus>(
-                          valueListenable: _sf.status,
-                          builder: (_, st, _) => Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: st.usingFallback
-                                  ? AppColors.warning.withValues(alpha: 0.2)
-                                  : AppColors.accent.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              st.usingFallback
-                                  ? 'Dart Engine'
-                                  : (st.engineName.length > 18
-                                      ? 'Stockfish 19'
-                                      : st.engineName),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: _showEngineDiagnosticsDialog,
+                          child: ValueListenableBuilder<EngineStatus>(
+                            valueListenable: _sf.status,
+                            builder: (_, st, _) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
                                 color: st.usingFallback
-                                    ? AppColors.warning
-                                    : AppColors.accentBright,
+                                    ? AppColors.warning.withValues(alpha: 0.22)
+                                    : AppColors.accent.withValues(alpha: 0.22),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                st.usingFallback
+                                    ? 'Dart Engine (tap)'
+                                    : (st.running ? 'Stockfish 19' : 'SF19...'),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: st.usingFallback
+                                      ? AppColors.warning
+                                      : AppColors.accentBright,
+                                ),
                               ),
                             ),
                           ),
@@ -1165,8 +1412,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                         const Spacer(),
                         if (!_isAtTip)
                           TextButton.icon(
-                            onPressed: () =>
-                                setState(() => _viewIndex = _moves.length - 1),
+                            onPressed: () => setState(() => _viewIndex = _moves.length - 1),
                             icon: const Icon(Icons.skip_next_rounded, size: 16),
                             label: Text(s.hr ? 'Uživo' : 'Live',
                                 style: const TextStyle(fontSize: 12)),
@@ -1175,8 +1421,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                           TextButton.icon(
                             onPressed: _showNewGameSheet,
                             icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: Text(s.newGame,
-                                style: const TextStyle(fontSize: 12)),
+                            label: Text(s.newGame, style: const TextStyle(fontSize: 12)),
                           ),
                       ],
                     ),
@@ -1188,17 +1433,39 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           barFor(topSide),
-                          const SizedBox(height: 5),
-                          EvalBar(
-                            eval: _liveEval,
-                            orientation: _orientation,
-                            horizontal: true,
-                          ),
+                          if (_currentOpening != null || _premoves.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                if (_currentOpening != null)
+                                  Expanded(
+                                    child: Text(
+                                      '📖 ${_currentOpening!.eco} · ${_currentOpening!.name}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.gold,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                if (_premoves.isNotEmpty)
+                                  _PremoveChip(
+                                    count: _premoves.length,
+                                    hr: settings.isCroatian,
+                                    onClear: () => setState(() => _premoves.clear()),
+                                  ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 4),
+                          EvalBar(eval: _liveEval, orientation: _orientation, horizontal: true),
                           const SizedBox(height: 4),
                           boardWidget,
                           const SizedBox(height: 5),
                           barFor(bottomSide),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 5),
                           if (_moves.isNotEmpty) ...[
                             MoveListBar(
                               moves: _moves,
@@ -1209,7 +1476,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                               },
                               onSelectIndex: (idx) => setState(() => _viewIndex = idx),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                           ],
                           if (settings.liveCoach) ...[
                             CoachBanner(
@@ -1217,14 +1484,9 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                               hr: settings.isCroatian,
                               onShowHint: () => setState(() => _showHintArrow = !_showHintArrow),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                           ],
-                          if (settings.showMultiPv)
-                            MultiPvPanel(
-                              position: pos,
-                              evaluation: _liveEval,
-                              hr: settings.isCroatian,
-                            ),
+                          _buildEngineOrBookPanel(pos, settings),
                           const SizedBox(height: 8),
                         ],
                       ),
@@ -1244,6 +1506,38 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _PremoveChip extends StatelessWidget {
+  final int count;
+  final bool hr;
+  final VoidCallback onClear;
+
+  const _PremoveChip({required this.count, required this.hr, required this.onClear});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onClear,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFF8E44AD).withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFF9B59B6)),
+        ),
+        child: Text(
+          '⚡ ${hr ? "Premoves" : "Premoves"}: $count ✕',
+          style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFFD7B4F3),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1271,7 +1565,7 @@ class _ActionIcon extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

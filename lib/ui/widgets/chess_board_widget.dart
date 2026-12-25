@@ -24,6 +24,12 @@ class ChessBoardWidget extends StatefulWidget {
   final void Function(int square)? onSquareTap;
   final bool enableBoardTapOnly; // For Board Vision trainer
 
+  /// Unlimited premove queue support
+  final bool allowPremoves;
+  final List<ChessMove> premoves;
+  final void Function(ChessMove premove)? onQueuePremove;
+  final VoidCallback? onClearPremoves;
+
   const ChessBoardWidget({
     super.key,
     required this.position,
@@ -42,6 +48,10 @@ class ChessBoardWidget extends StatefulWidget {
     this.onMove,
     this.onSquareTap,
     this.enableBoardTapOnly = false,
+    this.allowPremoves = false,
+    this.premoves = const [],
+    this.onQueuePremove,
+    this.onClearPremoves,
   });
 
   @override
@@ -70,6 +80,25 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
     }
   }
 
+  /// Virtual board reflecting all queued premoves so users can chain
+  /// unlimited premoves with the same or different pieces!
+  List<Piece?> get _displayBoard {
+    if (widget.premoves.isEmpty) return widget.position.board;
+    final copy = List<Piece?>.from(widget.position.board);
+    for (final pm in widget.premoves) {
+      final moving = copy[pm.from];
+      if (moving == null) continue;
+      copy[pm.from] = null;
+      copy[pm.to] = pm.promotion != null ? Piece(moving.side, pm.promotion!) : moving;
+    }
+    return copy;
+  }
+
+  bool get _isPremoveMode =>
+      widget.allowPremoves &&
+      widget.allowedSide != null &&
+      widget.position.turn != widget.allowedSide;
+
   int _squareAtIndex(int row, int col) {
     final rank = widget.orientation == Side.white ? 7 - row : row;
     final file = widget.orientation == Side.white ? col : 7 - col;
@@ -95,7 +124,11 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
   }
 
   bool _canInteractWithPiece(Piece p) {
-    if (!widget.interactive || widget.enableBoardTapOnly) return false;
+    if (widget.enableBoardTapOnly) return false;
+    if (_isPremoveMode) {
+      return p.side == widget.allowedSide;
+    }
+    if (!widget.interactive) return false;
     if (p.side != widget.position.turn) return false;
     if (widget.allowedSide != null && p.side != widget.allowedSide) return false;
     return true;
@@ -106,13 +139,54 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
       widget.onSquareTap?.call(sq);
       return;
     }
-    if (!widget.interactive) return;
 
     if (_userArrows.isNotEmpty) {
       setState(() => _userArrows.clear());
     }
 
-    // If a piece is already selected, try making the move
+    // Premove mode: allow queuing unlimited premoves for our side
+    if (_isPremoveMode) {
+      final board = _displayBoard;
+      if (_selectedSq != null && sq != _selectedSq) {
+        final movingPiece = board[_selectedSq!];
+        if (movingPiece != null && movingPiece.side == widget.allowedSide) {
+          final targetPiece = board[sq];
+          if (targetPiece == null || targetPiece.side != widget.allowedSide) {
+            final isPromo = movingPiece.type == PieceType.pawn &&
+                ((movingPiece.side == Side.white && rankOf(sq) == 7) ||
+                    (movingPiece.side == Side.black && rankOf(sq) == 0));
+            final promo = isPromo ? PieceType.queen : null;
+            widget.onQueuePremove?.call(
+              ChessMove(from: _selectedSq!, to: sq, promotion: promo),
+            );
+            setState(() {
+              _selectedSq = null;
+              _legalFromSelected = [];
+            });
+            return;
+          }
+        }
+      }
+      final piece = board[sq];
+      if (piece != null && piece.side == widget.allowedSide) {
+        setState(() {
+          _selectedSq = sq;
+          _legalFromSelected = [];
+        });
+      } else {
+        setState(() {
+          _selectedSq = null;
+          _legalFromSelected = [];
+        });
+        if (widget.premoves.isNotEmpty) {
+          widget.onClearPremoves?.call();
+        }
+      }
+      return;
+    }
+
+    if (!widget.interactive) return;
+
     if (_selectedSq != null) {
       final matching = _legalFromSelected.where((m) =>
           m.to == sq || (m.isCastle && m.castleRookFrom == sq)).toList();
@@ -219,6 +293,22 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final board = _displayBoard;
+    final premoveSquares = <int>{};
+    final premoveArrows = <BoardArrow>[];
+    for (var i = 0; i < widget.premoves.length; i++) {
+      final pm = widget.premoves[i];
+      premoveSquares.add(pm.from);
+      premoveSquares.add(pm.to);
+      premoveArrows.add(BoardArrow(
+        from: pm.from,
+        to: pm.to,
+        colorArgb: 0xCC9B59B6,
+        thickness: 0.9,
+        label: '${i + 1}',
+      ));
+    }
+
     return AspectRatio(
       aspectRatio: 1,
       child: LayoutBuilder(
@@ -231,7 +321,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
 
           final legalTargets = <int>{};
           final captureTargets = <int>{};
-          if (widget.showLegalMoves) {
+          if (widget.showLegalMoves && !_isPremoveMode) {
             for (final m in _legalFromSelected) {
               legalTargets.add(m.to);
               if (widget.position.at(m.to) != null || m.isEnPassant) {
@@ -252,16 +342,17 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                   if (sq != null) _handleSquareTap(sq);
                 },
                 onPanStart: (d) {
-                  if (widget.enableBoardTapOnly || !widget.interactive) return;
+                  if (widget.enableBoardTapOnly) return;
                   final sq = _sqFromLocalOffset(d.localPosition, boardSize);
                   if (sq == null) return;
-                  final p = widget.position.at(sq);
+                  final p = board[sq];
                   if (p != null && _canInteractWithPiece(p)) {
                     setState(() {
                       _dragFromSq = sq;
                       _selectedSq = sq;
-                      _legalFromSelected =
-                          widget.position.generateLegalMoves(fromSquare: sq);
+                      _legalFromSelected = _isPremoveMode
+                          ? []
+                          : widget.position.generateLegalMoves(fromSquare: sq);
                       _dragPos = d.localPosition;
                       _hoverSq = sq;
                     });
@@ -277,7 +368,31 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                 onPanEnd: (_) async {
                   if (_dragFromSq == null) return;
                   final dropSq = _hoverSq;
-                  if (dropSq != null && dropSq != _dragFromSq) {
+                  final fromSq = _dragFromSq!;
+                  if (dropSq != null && dropSq != fromSq) {
+                    if (_isPremoveMode) {
+                      final movingPiece = board[fromSq];
+                      final targetPiece = board[dropSq];
+                      if (movingPiece != null &&
+                          movingPiece.side == widget.allowedSide &&
+                          (targetPiece == null || targetPiece.side != widget.allowedSide)) {
+                        final isPromo = movingPiece.type == PieceType.pawn &&
+                            ((movingPiece.side == Side.white && rankOf(dropSq) == 7) ||
+                                (movingPiece.side == Side.black && rankOf(dropSq) == 0));
+                        widget.onQueuePremove?.call(ChessMove(
+                          from: fromSq,
+                          to: dropSq,
+                          promotion: isPromo ? PieceType.queen : null,
+                        ));
+                      }
+                      setState(() {
+                        _dragFromSq = null;
+                        _selectedSq = null;
+                        _dragPos = null;
+                        _hoverSq = null;
+                      });
+                      return;
+                    }
                     final matching = _legalFromSelected.where((m) =>
                         m.to == dropSq ||
                         (m.isCastle && m.castleRookFrom == dropSq)).toList();
@@ -317,7 +432,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // 1. Squares grid + coordinates + legal dots
+                    // 1. Squares grid + coordinates + premove highlights + legal dots
                     Column(
                       children: List.generate(8, (row) {
                         return Expanded(
@@ -327,6 +442,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                               final isLight = ((fileOf(sq) + rankOf(sq)) & 1) == 1;
                               final isLast = sq == widget.lastMoveFrom || sq == widget.lastMoveTo;
                               final isSelected = sq == _selectedSq;
+                              final isPremoveSq = premoveSquares.contains(sq);
                               final isCheck = sq == checkKingSq;
                               final isHover = sq == _hoverSq && _dragFromSq != null;
 
@@ -336,11 +452,22 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                     ? widget.theme.highlightLight
                                     : widget.theme.highlightDark;
                               }
+                              if (isPremoveSq) {
+                                bg = Color.alphaBlend(
+                                  const Color(0x888E44AD),
+                                  bg,
+                                );
+                              }
                               if (isSelected) {
-                                bg = Color.alphaBlend(widget.theme.selected, bg);
+                                bg = Color.alphaBlend(
+                                  _isPremoveMode
+                                      ? const Color(0xAA9B59B6)
+                                      : widget.theme.selected,
+                                  bg,
+                                );
                               }
 
-                              final piece = widget.position.at(sq);
+                              final piece = board[sq];
                               final isDraggedPiece = sq == _dragFromSq;
                               final showBadge =
                                   widget.lastMoveBadge != null && sq == widget.lastMoveTo;
@@ -351,7 +478,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                     color: bg,
                                     border: isHover
                                         ? Border.all(
-                                            color: Colors.white.withValues(alpha: 0.7),
+                                            color: Colors.white.withValues(alpha: 0.75),
                                             width: 2.2,
                                           )
                                         : null,
@@ -360,19 +487,18 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                     fit: StackFit.expand,
                                     children: [
                                       if (isCheck)
-                                        DecoratedBox(
+                                        const DecoratedBox(
                                           decoration: BoxDecoration(
                                             gradient: RadialGradient(
                                               colors: [
-                                                const Color(0xFFFF1E1E),
-                                                const Color(0xCCDC2626),
+                                                Color(0xFFFF1E1E),
+                                                Color(0xCCDC2626),
                                                 Colors.transparent,
                                               ],
-                                              stops: const [0.0, 0.45, 0.95],
+                                              stops: [0.0, 0.45, 0.95],
                                             ),
                                           ),
                                         ),
-                                      // Rank coordinate on left column
                                       if (widget.showCoords && col == 0)
                                         Positioned(
                                           top: 2,
@@ -389,7 +515,6 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                             ),
                                           ),
                                         ),
-                                      // File coordinate on bottom row
                                       if (widget.showCoords && row == 7)
                                         Positioned(
                                           bottom: 1.5,
@@ -406,22 +531,23 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                             ),
                                           ),
                                         ),
-                                      // Piece SVG
                                       if (piece != null && !isDraggedPiece)
                                         Padding(
                                           padding: EdgeInsets.all(sqSize * 0.045),
-                                          child: Transform.rotate(
-                                            angle: widget.flipTopPieces &&
-                                                    piece.side != widget.orientation
-                                                ? pi
-                                                : 0,
-                                            child: SvgPicture.asset(
-                                              'assets/pieces/${widget.pieceStyle.folder}/${piece.code}.svg',
-                                              fit: BoxFit.contain,
+                                          child: Opacity(
+                                            opacity: isPremoveSq ? 0.88 : 1.0,
+                                            child: Transform.rotate(
+                                              angle: widget.flipTopPieces &&
+                                                      piece.side != widget.orientation
+                                                  ? pi
+                                                  : 0,
+                                              child: SvgPicture.asset(
+                                                'assets/pieces/${widget.pieceStyle.folder}/${piece.code}.svg',
+                                                fit: BoxFit.contain,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      // Legal move dot / capture ring
                                       if (legalTargets.contains(sq))
                                         Center(
                                           child: captureTargets.contains(sq)
@@ -445,7 +571,6 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                                   ),
                                                 ),
                                         ),
-                                      // Move classification badge (!!, ★, ??, etc.)
                                       if (showBadge)
                                         Positioned(
                                           top: 1,
@@ -466,8 +591,8 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                               ],
                                             ),
                                             constraints: BoxConstraints(
-                                              minWidth: max(14, sqSize * 0.34),
-                                              minHeight: max(14, sqSize * 0.34),
+                                              minWidth: max(15, sqSize * 0.36),
+                                              minHeight: max(15, sqSize * 0.36),
                                             ),
                                             child: Center(
                                               child: Text(
@@ -492,12 +617,12 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                       }),
                     ),
 
-                    // 2. Vector arrows overlay (engine, threat, Multi-PV, user annotations)
+                    // 2. Vector arrows overlay (engine, threat, premove queue, user annotations)
                     IgnorePointer(
                       child: CustomPaint(
                         size: Size(boardSize, boardSize),
                         painter: _ArrowPainter(
-                          arrows: [...widget.arrows, ..._userArrows],
+                          arrows: [...widget.arrows, ...premoveArrows, ..._userArrows],
                           sqSize: sqSize,
                           squareCenter: (sq) => _squareCenter(sq, sqSize),
                         ),
@@ -507,7 +632,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                     // 3. Dragged floating piece
                     if (_dragFromSq != null && _dragPos != null)
                       Builder(builder: (_) {
-                        final p = widget.position.at(_dragFromSq!);
+                        final p = board[_dragFromSq!];
                         if (p == null) return const SizedBox.shrink();
                         final dragSize = sqSize * 1.18;
                         return Positioned(
@@ -586,6 +711,24 @@ class _ArrowPainter extends CustomPainter {
         ..close();
 
       canvas.drawPath(path, paint);
+
+      // Draw sequence label (#1, #2, #3...) for unlimited premove arrows
+      if (arrow.label != null && arrow.label!.isNotEmpty) {
+        final mid = Offset((start.dx + end.dx) / 2, (start.dy + end.dy) / 2);
+        canvas.drawCircle(mid, sqSize * 0.16, Paint()..color = const Color(0xFF1F1630));
+        final tp = TextPainter(
+          text: TextSpan(
+            text: arrow.label,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: max(9, sqSize * 0.19),
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(mid.dx - tp.width / 2, mid.dy - tp.height / 2));
+      }
     }
   }
 

@@ -48,6 +48,7 @@ class CoachAnalyzer {
     required EngineEvaluation evalBefore,
     required EngineEvaluation evalAfter,
     required bool chess960,
+    bool isBookMove = false,
   }) {
     final isWhite = move.piece.side == Side.white;
     final beforeCp = evalBefore.normalizedCp;
@@ -78,12 +79,14 @@ class CoachAnalyzer {
         hangingBefore.any((h) => h.sq == move.move.to && h.value >= 3);
 
     final evalAfterMoverCp = isWhite ? afterCp : -afterCp;
-    final classification = classifyMove(
-      winPctLoss: winLoss,
-      isBestMove: isBest,
-      isSacrifice: isSacrifice,
-      evalAfterFromMoverCp: evalAfterMoverCp,
-    );
+    final classification = (isBookMove && winLoss < 8.5)
+        ? MoveClassification.book
+        : classifyMove(
+            winPctLoss: winLoss,
+            isBestMove: isBest,
+            isSacrifice: isSacrifice,
+            evalAfterFromMoverCp: evalAfterMoverCp,
+          );
 
     final motivesHr = detectMotives(posAfter, hr: true, lastMove: move);
     final motivesEn = detectMotives(posAfter, hr: false, lastMove: move);
@@ -366,6 +369,10 @@ class CoachAnalyzer {
     final hanging = findHangingPieces(posAfter, move.piece.side);
 
     switch (classification) {
+      case MoveClassification.book:
+        return hr
+            ? 'Teorijski potez (Book Move) iz baze otvaranja.'
+            : 'Book move — established opening theory.';
       case MoveClassification.brilliant:
         return hr
             ? 'Briljantna žrtva ili dubok taktički potez! Ocjena: $deltaScore.'

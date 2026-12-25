@@ -102,7 +102,7 @@ class TrainingHubScreen extends StatelessWidget {
                     color: const Color(0xFFB39DDB),
                     title: s.openingExplorer,
                     subtitle: s.openingExplorerDesc,
-                    badge: '24 ECO',
+                    badge: '3,865 ECO + GM',
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(

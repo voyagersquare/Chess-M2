@@ -8,8 +8,9 @@ import '../core/local_engine.dart';
 import 'engine_models.dart';
 
 /// Manages the official native Stockfish 19 ARM64 UCI process on Android 14
-/// with strict FEN validation, Multi-PV, WDL, UCI_Elo strength limiting,
-/// Chess960 support, auto-recovery, and graceful pure-Dart fallback.
+/// with buffered EventChannel delivery, awaited initialization gate, auto-retry,
+/// strict FEN validation, Multi-PV, WDL, UCI_Elo strength limiting, Chess960,
+/// full diagnostics, and graceful pure-Dart fallback.
 class StockfishService {
   StockfishService._();
   static final StockfishService instance = StockfishService._();
@@ -20,6 +21,7 @@ class StockfishService {
       EventChannel('com.voyagersquare.chess_m2/stockfish_stream');
 
   StreamSubscription<dynamic>? _streamSub;
+  Completer<void>? _initCompleter;
   Completer<void>? _uciOkCompleter;
   Completer<void>? _readyOkCompleter;
   Completer<String?>? _bestMoveCompleter;
@@ -46,101 +48,197 @@ class StockfishService {
   // Serializes engine commands so search calls never collide
   Future<void> _queue = Future.value();
 
+  Future<void> _ensureInitialized() async {
+    if (_initCompleter != null) {
+      await _initCompleter!.future;
+    }
+  }
+
   Future<void> initialize({int threads = 2, int hashMb = 32}) async {
     _threads = threads.clamp(1, 4);
     _hashMb = hashMb.clamp(16, 128);
-    if (_initialized) return;
+    if (_initialized) {
+      await _ensureInitialized();
+      return;
+    }
     _initialized = true;
+    _initCompleter = Completer<void>();
 
+    try {
+      await _refreshInfo();
+
+      if (!status.value.nativeAvailable) {
+        status.value = status.value.copyWith(
+          usingFallback: true,
+          engineName: 'Fallback Engine (Dart)',
+          lastError: status.value.lastError ?? 'libstockfish.so not found in nativeLibraryDir',
+        );
+        return;
+      }
+
+      _streamSub ??= _streamChannel.receiveBroadcastStream().listen(
+            _handleEvent,
+            onError: (_) {},
+          );
+
+      // Brief yield so Android EventChannel registers onListen before handshake
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      var ok = await _startAndHandshake();
+      if (!ok) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        ok = await _startAndHandshake();
+      }
+      await _refreshInfo();
+    } on MissingPluginException {
+      status.value = status.value.copyWith(
+        nativeAvailable: false,
+        usingFallback: true,
+        engineName: 'Fallback Engine (Dart)',
+        lastError: 'Native plugin channel unavailable',
+      );
+    } catch (e) {
+      status.value = status.value.copyWith(
+        usingFallback: true,
+        engineName: 'Fallback Engine (Dart)',
+        lastError: e.toString(),
+      );
+    } finally {
+      if (_initCompleter != null && !_initCompleter!.isCompleted) {
+        _initCompleter!.complete();
+      }
+    }
+  }
+
+  Future<void> _refreshInfo() async {
     try {
       final infoRaw = await _channel.invokeMapMethod<String, dynamic>('sfInfo');
       final info = infoRaw ?? {};
       final available = info['available'] == true;
+      final running = info['running'] == true;
       final primaryAbi = (info['primaryAbi'] ?? 'unknown').toString();
       final androidVersion = (info['androidVersion'] ?? '').toString();
       final deviceModel = (info['deviceModel'] ?? '').toString();
       final cpuCores = (info['cpuCores'] is int) ? info['cpuCores'] as int : 4;
+      final sizeBytes = (info['sizeBytes'] is int) ? info['sizeBytes'] as int : 0;
+      final path = info['path']?.toString();
+      final err = info['lastError']?.toString();
+      final logsRaw = info['recentLog'];
+      final logs = logsRaw is List
+          ? logsRaw.map((e) => e.toString()).toList()
+          : const <String>[];
 
       status.value = status.value.copyWith(
         nativeAvailable: available,
+        running: running || status.value.running,
         primaryAbi: primaryAbi,
         androidVersion: androidVersion,
         deviceModel: deviceModel,
         cpuCores: cpuCores,
         threads: _threads,
         hashMb: _hashMb,
+        binaryPath: path,
+        sizeBytes: sizeBytes,
+        lastError: (err != null && err.isNotEmpty) ? err : status.value.lastError,
+        recentLog: logs,
       );
+    } catch (_) {}
+  }
 
-      if (!available) {
-        status.value = status.value.copyWith(
-          usingFallback: true,
-          engineName: 'Fallback Engine (Dart)',
+  Future<Map<String, dynamic>> fetchDiagnostics() async {
+    await _refreshInfo();
+    return {
+      'engineName': status.value.engineName,
+      'nativeAvailable': status.value.nativeAvailable,
+      'running': status.value.running,
+      'usingFallback': status.value.usingFallback,
+      'primaryAbi': status.value.primaryAbi,
+      'androidVersion': status.value.androidVersion,
+      'deviceModel': status.value.deviceModel,
+      'cpuCores': status.value.cpuCores,
+      'binaryPath': status.value.binaryPath ?? '',
+      'sizeBytes': status.value.sizeBytes,
+      'lastError': status.value.lastError ?? '',
+      'recentLog': status.value.recentLog,
+    };
+  }
+
+  Future<bool> restart() async {
+    await _ensureInitialized();
+    try {
+      await _channel.invokeMethod('sfStop');
+    } catch (_) {}
+    _streamSub ??= _streamChannel.receiveBroadcastStream().listen(
+          _handleEvent,
+          onError: (_) {},
         );
-        return;
-      }
-
-      _streamSub = _streamChannel.receiveBroadcastStream().listen(
-            _handleEvent,
-            onError: (_) {},
-          );
-
-      await _startAndHandshake();
-    } on MissingPluginException {
-      status.value = status.value.copyWith(
-        nativeAvailable: false,
-        usingFallback: true,
-        engineName: 'Fallback Engine (Dart)',
-      );
-    } catch (e) {
-      status.value = status.value.copyWith(
-        usingFallback: true,
-        engineName: 'Fallback Engine (Dart)',
-        lastError: e.toString(),
-      );
-    }
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await _refreshInfo();
+    if (!status.value.nativeAvailable) return false;
+    final ok = await _startAndHandshake();
+    await _refreshInfo();
+    return ok;
   }
 
   Future<bool> _startAndHandshake() async {
     try {
       final started = await _channel.invokeMethod<bool>('sfStart') ?? false;
       if (!started) {
+        await _refreshInfo();
         status.value = status.value.copyWith(
           running: false,
           usingFallback: true,
           engineName: 'Fallback Engine (Dart)',
-          lastError: 'Failed to launch libstockfish.so',
+          lastError: status.value.lastError ?? 'Failed to launch libstockfish.so',
         );
         return false;
       }
 
       _uciOkCompleter = Completer<void>();
-      await _send('uci');
-      await _uciOkCompleter!.future.timeout(const Duration(seconds: 6));
+      final sent = await _send('uci');
+      if (!sent) {
+        await _refreshInfo();
+        status.value = status.value.copyWith(
+          running: false,
+          usingFallback: true,
+          engineName: 'Fallback Engine (Dart)',
+          lastError: status.value.lastError ?? 'Failed to write uci command to Stockfish',
+        );
+        return false;
+      }
+      // Generous timeout for first SFNNv16 NNUE initialization on Snapdragon 680
+      await _uciOkCompleter!.future.timeout(const Duration(seconds: 15));
 
       await _send('setoption name Threads value $_threads');
       await _send('setoption name Hash value $_hashMb');
       await _send('setoption name UCI_ShowWDL value true');
       await _send('setoption name MultiPV value $_multiPv');
       await _send('setoption name UCI_Chess960 value $_chess960Mode');
-      await _waitReady();
+      await _waitReady(timeoutSec: 12);
 
       status.value = status.value.copyWith(
         running: true,
         usingFallback: false,
+        engineName: status.value.engineName.contains('Fallback')
+            ? 'Stockfish 19'
+            : status.value.engineName,
+        clearError: true,
       );
       return true;
     } catch (e) {
+      await _refreshInfo();
       status.value = status.value.copyWith(
         running: false,
         usingFallback: true,
         engineName: 'Fallback Engine (Dart)',
-        lastError: e.toString(),
+        lastError: status.value.lastError ?? e.toString(),
       );
       return false;
     }
   }
 
   Future<void> configure({int? threads, int? hashMb}) async {
+    await _ensureInitialized();
     if (threads != null) _threads = threads.clamp(1, 4);
     if (hashMb != null) _hashMb = hashMb.clamp(16, 128);
     status.value = status.value.copyWith(threads: _threads, hashMb: _hashMb);
@@ -154,8 +252,14 @@ class StockfishService {
   }
 
   Future<void> newGame({bool chess960 = false}) async {
+    await _ensureInitialized();
     _chess960Mode = chess960;
-    if (!status.value.running || status.value.usingFallback) return;
+    if (!status.value.running || status.value.usingFallback) {
+      if (status.value.nativeAvailable) {
+        await _startAndHandshake();
+      }
+      if (!status.value.running || status.value.usingFallback) return;
+    }
     await _runExclusive(() async {
       await _stopSearchInternal();
       await _send('setoption name UCI_Chess960 value $_chess960Mode');
@@ -172,7 +276,6 @@ class StockfishService {
     }
   }
 
-  /// Evaluates a position (optionally streaming live Multi-PV updates).
   Future<EngineEvaluation> evaluatePosition({
     required String fen,
     bool chess960 = false,
@@ -184,6 +287,7 @@ class StockfishService {
     final completer = Completer<EngineEvaluation>();
     _queue = _queue.then((_) async {
       try {
+        await _ensureInitialized();
         final res = await _evaluateInternal(
           fen: fen,
           chess960: chess960,
@@ -200,16 +304,16 @@ class StockfishService {
     return completer.future;
   }
 
-  /// Picks an AI move calibrated to the requested Elo (400..3190 or null = Max Stockfish 19).
   Future<({String bestMoveUci, EngineEvaluation evaluation})> findBestMove({
     required String fen,
     bool chess960 = false,
-    required int? targetElo, // null = Max Stockfish 19 (3650+)
+    required int? targetElo,
     int movetimeMs = 700,
   }) {
     final completer = Completer<({String bestMoveUci, EngineEvaluation evaluation})>();
     _queue = _queue.then((_) async {
       try {
+        await _ensureInitialized();
         final res = await _findBestMoveInternal(
           fen: fen,
           chess960: chess960,
@@ -222,6 +326,12 @@ class StockfishService {
       }
     });
     return completer.future;
+  }
+
+  Future<bool> _ensureNativeReady() async {
+    if (status.value.running && !status.value.usingFallback) return true;
+    if (!status.value.nativeAvailable) return false;
+    return _startAndHandshake();
   }
 
   Future<EngineEvaluation> _evaluateInternal({
@@ -238,16 +348,9 @@ class StockfishService {
     }
     final pos = ChessPosition.fromFen(fen, chess960: chess960);
 
-    // Fallback path if native binary unavailable
-    if (status.value.usingFallback || !status.value.nativeAvailable) {
+    final ready = await _ensureNativeReady();
+    if (!ready) {
       return _fallbackEvaluate(pos, multiPv: multiPv, depth: maxDepth ?? 3);
-    }
-
-    if (!status.value.running) {
-      final ok = await _startAndHandshake();
-      if (!ok) {
-        return _fallbackEvaluate(pos, multiPv: multiPv, depth: maxDepth ?? 3);
-      }
     }
 
     await _stopSearchInternal();
@@ -273,7 +376,11 @@ class StockfishService {
     await _send('setoption name Skill Level value 20');
     await _waitReady();
 
-    await _send('position fen ${pos.fen}');
+    final okPos = await _send('position fen ${pos.fen}');
+    if (!okPos) {
+      _busy = false;
+      return _fallbackEvaluate(pos, multiPv: multiPv, depth: maxDepth ?? 3);
+    }
     _bestMoveCompleter = Completer<String?>();
     if (maxDepth != null) {
       await _send('go depth $maxDepth movetime $movetimeMs');
@@ -282,7 +389,7 @@ class StockfishService {
     }
 
     final bestMove = await _bestMoveCompleter!.future
-        .timeout(Duration(milliseconds: movetimeMs + 4500), onTimeout: () {
+        .timeout(Duration(milliseconds: movetimeMs + 5000), onTimeout: () {
       _send('stop');
       return null;
     });
@@ -337,8 +444,6 @@ class StockfishService {
       );
     }
 
-    // For very low beginner ratings (< 1320), play with friendly inaccuracy
-    // by evaluating top moves and occasionally selecting a softer move.
     if (targetElo != null && targetElo < 1320) {
       final ev = await _evaluateInternal(
         fen: pos.fen,
@@ -347,12 +452,9 @@ class StockfishService {
         movetimeMs: min(450, movetimeMs),
         maxDepth: targetElo < 700 ? 4 : 6,
       );
-      if (targetElo <= 550 && legal.length > 1) {
-        final blunderChance = 0.55;
-        if (_rng.nextDouble() < blunderChance) {
-          final picked = legal[_rng.nextInt(legal.length)].toUci(chess960: pos.chess960);
-          return (bestMoveUci: picked, evaluation: ev);
-        }
+      if (targetElo <= 550 && legal.length > 1 && _rng.nextDouble() < 0.55) {
+        final picked = legal[_rng.nextInt(legal.length)].toUci(chess960: pos.chess960);
+        return (bestMoveUci: picked, evaluation: ev);
       } else if (targetElo <= 950 && ev.lines.length >= 2) {
         final roll = _rng.nextDouble();
         if (roll < 0.35 && ev.lines.length >= 3) {
@@ -370,8 +472,8 @@ class StockfishService {
       return (bestMoveUci: fallbackBest, evaluation: ev);
     }
 
-    // Fallback engine
-    if (status.value.usingFallback || !status.value.nativeAvailable) {
+    final ready = await _ensureNativeReady();
+    if (!ready) {
       final depth = (targetElo == null || targetElo >= 2400) ? 3 : 2;
       final ev = await _fallbackEvaluate(pos, multiPv: 3, depth: depth);
       return (
@@ -380,14 +482,6 @@ class StockfishService {
             : legal.first.toUci(chess960: pos.chess960),
         evaluation: ev,
       );
-    }
-
-    if (!status.value.running) {
-      final ok = await _startAndHandshake();
-      if (!ok) {
-        final ev = await _fallbackEvaluate(pos, multiPv: 1, depth: 3);
-        return (bestMoveUci: ev.bestMoveUci, evaluation: ev);
-      }
     }
 
     await _stopSearchInternal();
@@ -424,7 +518,7 @@ class StockfishService {
     await _send('go movetime $movetimeMs');
 
     final bestMove = await _bestMoveCompleter!.future
-        .timeout(Duration(milliseconds: movetimeMs + 4500), onTimeout: () {
+        .timeout(Duration(milliseconds: movetimeMs + 5000), onTimeout: () {
       _send('stop');
       return null;
     });
@@ -500,19 +594,22 @@ class StockfishService {
     }
   }
 
-  Future<void> _waitReady() async {
+  Future<void> _waitReady({int timeoutSec = 8}) async {
     _readyOkCompleter = Completer<void>();
     await _send('isready');
     await _readyOkCompleter!.future.timeout(
-      const Duration(seconds: 6),
+      Duration(seconds: timeoutSec),
       onTimeout: () {},
     );
   }
 
-  Future<void> _send(String cmd) async {
+  Future<bool> _send(String cmd) async {
     try {
-      await _channel.invokeMethod('sfSend', {'command': cmd});
-    } catch (_) {}
+      final ok = await _channel.invokeMethod<bool>('sfSend', {'command': cmd});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _handleEvent(dynamic raw) {
@@ -521,11 +618,16 @@ class StockfishService {
     final data = raw['data']?.toString() ?? '';
 
     if (type == 'state') {
-      if (data.startsWith('exited:') || data.startsWith('critical_error:')) {
+      if (data.startsWith('exited:') ||
+          data.startsWith('critical_error:') ||
+          data.startsWith('error:')) {
         status.value = status.value.copyWith(
           running: false,
           lastError: data,
         );
+        if (_uciOkCompleter != null && !_uciOkCompleter!.isCompleted) {
+          _uciOkCompleter!.completeError(data);
+        }
         if (_bestMoveCompleter != null && !_bestMoveCompleter!.isCompleted) {
           _bestMoveCompleter!.complete(null);
         }
@@ -604,7 +706,6 @@ class StockfishService {
             final kind = tokens[++i];
             final val = int.tryParse(tokens[++i]);
             if (val != null) {
-              // Convert from side-to-move perspective to White's perspective
               final signed = _currentTurn == Side.white ? val : -val;
               if (kind == 'cp') {
                 scoreCp = signed;
