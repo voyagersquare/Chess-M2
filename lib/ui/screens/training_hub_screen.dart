@@ -1,15 +1,22 @@
 import 'package:material_ui/material_ui.dart';
+import '../../data/famous_games_loader.dart';
 import '../../data/storage_service.dart';
 import '../../l10n/app_strings.dart';
 import '../../theme/app_theme.dart';
 import 'board_vision_screen.dart';
+import 'online_play_screen.dart';
 import 'opening_explorer_screen.dart';
 import 'puzzles_screen.dart';
 
 class TrainingHubScreen extends StatelessWidget {
   final void Function(String fen) onPlayFromOpening;
+  final void Function(FamousGameEntry game)? onAnalyzeOnlineGame;
 
-  const TrainingHubScreen({super.key, required this.onPlayFromOpening});
+  const TrainingHubScreen({
+    super.key,
+    required this.onPlayFromOpening,
+    this.onAnalyzeOnlineGame,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -108,6 +115,24 @@ class TrainingHubScreen extends StatelessWidget {
                       MaterialPageRoute(
                         builder: (_) => OpeningExplorerScreen(
                           onPlayFromOpening: onPlayFromOpening,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _TrainingCard(
+                    icon: Icons.public_rounded,
+                    color: const Color(0xFF81B64C),
+                    title: s.onlinePlay,
+                    subtitle: settings.isCroatian
+                        ? 'Lichess, PlayStrategy, PyChess, Chess.com, FICS & live TV.'
+                        : 'Lichess, PlayStrategy, PyChess, Chess.com, FICS & live TV.',
+                    badge: 'FREE',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => OnlinePlayScreen(
+                          onAnalyzeGame: (game) => onAnalyzeOnlineGame?.call(game),
                         ),
                       ),
                     ),

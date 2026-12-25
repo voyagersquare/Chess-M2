@@ -6,6 +6,7 @@ import '../../core/chess960.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../core/pgn_codec.dart';
+import '../../data/famous_games_loader.dart';
 import '../../data/opening_database_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/coach_analyzer.dart';
@@ -21,6 +22,7 @@ import '../widgets/move_list_bar.dart';
 import '../widgets/multi_pv_panel.dart';
 import '../widgets/opening_book_panel.dart';
 import '../widgets/player_bar.dart';
+import 'online_play_screen.dart';
 
 class GameLaunchRequest {
   final String initialFen;
@@ -53,11 +55,13 @@ class HomePlayScreen extends StatefulWidget {
     int? blackElo,
     bool autoAnalyze,
   }) onOpenReview;
+  final void Function(FamousGameEntry game)? onAnalyzeOnlineGame;
 
   const HomePlayScreen({
     super.key,
     required this.launchNotifier,
     required this.onOpenReview,
+    this.onAnalyzeOnlineGame,
   });
 
   @override
@@ -279,6 +283,9 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
   void _showBlunderToast(MoveReviewItem rev) {
     if (!mounted) return;
     final hr = _storage.settings.value.isCroatian;
+    final alertMsg =
+        '${rev.classification.label(hr)}: ${rev.san}. ${hr ? "Bolje je" : "Better is"} ${rev.bestMoveSan}';
+    SoundService.instance.speak(alertMsg, flush: false);
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
@@ -347,6 +354,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       castle: played.move.isCastle,
       promote: played.move.promotion != null,
     );
+    SoundService.instance.speak(SoundService.instance.describeMove(played));
 
     _ensureClockRunning();
 
@@ -568,6 +576,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           _engineThinking = false;
           _updateOpeningDetection();
         });
+        SoundService.instance.speak(SoundService.instance.describeMove(played));
       } else {
         final aiSide = _position.turn;
         final played = _position.makeMove(engineMove);
@@ -614,6 +623,7 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
           castle: played.move.isCastle,
           promote: played.move.promotion != null,
         );
+        SoundService.instance.speak(SoundService.instance.describeMove(played));
       }
 
       _ensureClockRunning();
@@ -686,6 +696,12 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
       _engineThinking = false;
     });
     SoundService.instance.playGameEnd();
+    final winnerLabel = outcome.winner == null
+        ? _s.drawResult
+        : (_passAndPlay
+            ? '${outcome.winner == Side.white ? _s.white : _s.black} ${_s.hr ? 'pobjeđuje' : 'wins'}'
+            : (outcome.winner == _humanSide ? _s.youWin : _s.youLose));
+    SoundService.instance.speak('$winnerLabel. ${_terminationText(outcome.termination)}');
     _saveGameAndStats(outcome);
     _showGameOverDialog(outcome);
   }
@@ -1421,18 +1437,57 @@ class _HomePlayScreenState extends State<HomePlayScreen> {
                           ),
                         ),
                         const Spacer(),
+                        if (settings.ttsEnabled || settings.accessibilityMode)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                            padding: EdgeInsets.zero,
+                            tooltip: s.readPosition,
+                            onPressed: () => SoundService.instance.speak(
+                              SoundService.instance.describePosition(_displayedPosition),
+                              force: true,
+                            ),
+                            icon: const Icon(Icons.volume_up_rounded,
+                                size: 20, color: AppColors.teal),
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          padding: EdgeInsets.zero,
+                          tooltip: s.onlinePlay,
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => OnlinePlayScreen(
+                                onAnalyzeGame: (game) =>
+                                    widget.onAnalyzeOnlineGame?.call(game),
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.public_rounded,
+                              size: 20, color: AppColors.accentBright),
+                        ),
                         if (!_isAtTip)
                           TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed: () => setState(() => _viewIndex = _moves.length - 1),
                             icon: const Icon(Icons.skip_next_rounded, size: 16),
                             label: Text(s.hr ? 'Uživo' : 'Live',
-                                style: const TextStyle(fontSize: 12)),
+                                style: const TextStyle(fontSize: 11.5)),
                           )
                         else
                           TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                            ),
                             onPressed: _showNewGameSheet,
                             icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: Text(s.newGame, style: const TextStyle(fontSize: 12)),
+                            label: Text(s.newGame.split(' ').first,
+                                style: const TextStyle(fontSize: 11.5)),
                           ),
                       ],
                     ),

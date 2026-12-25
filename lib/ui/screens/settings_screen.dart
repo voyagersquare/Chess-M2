@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../audio/sound_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/engine_models.dart';
 import '../../engine/stockfish_service.dart';
@@ -413,6 +414,56 @@ class SettingsScreen extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 3b. Accessibility (Blind & Low Vision)
+              Text(s.accessibilitySection,
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.gold)),
+              const SizedBox(height: 6),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.accessibilitySection),
+                        subtitle: Text(hr
+                            ? 'Uključuje glasovni najavljivač poteza (TTS) i visoki kontrast.'
+                            : 'Enables spoken move announcements (TTS) & high contrast.'),
+                        value: settings.accessibilityMode,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(
+                          accessibilityMode: v,
+                          ttsEnabled: v ? true : settings.ttsEnabled,
+                          boardThemeId: v ? 'high_contrast' : settings.boardThemeId,
+                          showCoords: v ? true : settings.showCoords,
+                        )),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.ttsLabel),
+                        value: settings.ttsEnabled,
+                        onChanged: (v) => storage.updateSettings(settings.copyWith(ttsEnabled: v)),
+                      ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            final msg = hr
+                                ? 'Glasovni šahovski pomoćnik je uključen. Bijeli skakač f3!'
+                                : 'Chess voice assistant is ready. White knight f3!';
+                            SoundService.instance.speak(msg, force: true);
+                          },
+                          icon: const Icon(Icons.volume_up_rounded, size: 18),
+                          label: Text(hr ? 'Test glasa (TTS)' : 'Test Voice (TTS)'),
+                        ),
                       ),
                       const SizedBox(height: 6),
                     ],

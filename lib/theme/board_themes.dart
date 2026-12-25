@@ -88,6 +88,18 @@ class BoardThemeConfig {
       coordLight: Color(0xFF284839),
       coordDark: Color(0xFFC5D5CB),
     ),
+    BoardThemeConfig(
+      id: 'high_contrast',
+      nameHr: 'Visoki kontrast',
+      nameEn: 'High Contrast',
+      light: Color(0xFFFFF59D),
+      dark: Color(0xFF1A1A1A),
+      highlightLight: Color(0xFF00E5FF),
+      highlightDark: Color(0xFF00838F),
+      selected: Color(0xBBFF6D00),
+      coordLight: Color(0xFF000000),
+      coordDark: Color(0xFFFFF59D),
+    ),
   ];
 
   static BoardThemeConfig byId(String id) =>
@@ -99,9 +111,8 @@ enum PieceStyle {
   merida;
 
   String get folder => this == PieceStyle.cburnett ? 'cburnett' : 'merida';
-  String label(bool hr) => this == PieceStyle.cburnett
-      ? (hr ? 'Staunton (Lichess)' : 'Staunton (Lichess)')
-      : (hr ? 'Merida (Turnir)' : 'Merida (Tournament)');
+  String label(bool hr) =>
+      this == PieceStyle.cburnett ? 'Staunton' : (hr ? 'Merida (Turnir)' : 'Merida (Tournament)');
 
   static PieceStyle byId(String id) =>
       id == 'merida' ? PieceStyle.merida : PieceStyle.cburnett;

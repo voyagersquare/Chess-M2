@@ -23,6 +23,8 @@ class FamousGameEntry {
     required this.collection,
     required this.pgn,
   });
+
+  bool colMatch(String q) => collection.toLowerCase().contains(q);
 }
 
 class FamousGamesLoader {

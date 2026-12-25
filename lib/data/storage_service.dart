@@ -14,6 +14,8 @@ class AppSettings {
   final bool showMultiPv;
   final bool soundEnabled;
   final bool hapticsEnabled;
+  final bool ttsEnabled;
+  final bool accessibilityMode;
   final int sfThreads;
   final int sfHashMb;
 
@@ -30,6 +32,8 @@ class AppSettings {
     this.showMultiPv = true,
     this.soundEnabled = true,
     this.hapticsEnabled = true,
+    this.ttsEnabled = false,
+    this.accessibilityMode = false,
     this.sfThreads = 2,
     this.sfHashMb = 32,
   });
@@ -46,6 +50,8 @@ class AppSettings {
     bool? showMultiPv,
     bool? soundEnabled,
     bool? hapticsEnabled,
+    bool? ttsEnabled,
+    bool? accessibilityMode,
     int? sfThreads,
     int? sfHashMb,
   }) =>
@@ -60,6 +66,8 @@ class AppSettings {
         showMultiPv: showMultiPv ?? this.showMultiPv,
         soundEnabled: soundEnabled ?? this.soundEnabled,
         hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+        ttsEnabled: ttsEnabled ?? this.ttsEnabled,
+        accessibilityMode: accessibilityMode ?? this.accessibilityMode,
         sfThreads: sfThreads ?? this.sfThreads,
         sfHashMb: sfHashMb ?? this.sfHashMb,
       );
@@ -76,6 +84,8 @@ class AppSettings {
         'showMultiPv': showMultiPv,
         'soundEnabled': soundEnabled,
         'hapticsEnabled': hapticsEnabled,
+        'ttsEnabled': ttsEnabled,
+        'accessibilityMode': accessibilityMode,
         'sfThreads': sfThreads,
         'sfHashMb': sfHashMb,
       };
@@ -92,6 +102,8 @@ class AppSettings {
         showMultiPv: j['showMultiPv'] as bool? ?? true,
         soundEnabled: j['soundEnabled'] as bool? ?? true,
         hapticsEnabled: j['hapticsEnabled'] as bool? ?? true,
+        ttsEnabled: j['ttsEnabled'] as bool? ?? false,
+        accessibilityMode: j['accessibilityMode'] as bool? ?? false,
         sfThreads: (j['sfThreads'] as int? ?? 2).clamp(1, 4),
         sfHashMb: (j['sfHashMb'] as int? ?? 32).clamp(16, 128),
       );
@@ -283,6 +295,8 @@ class StorageService {
   void _syncSound(AppSettings s) {
     SoundService.instance.soundEnabled = s.soundEnabled;
     SoundService.instance.hapticsEnabled = s.hapticsEnabled;
+    SoundService.instance.ttsEnabled = s.ttsEnabled || s.accessibilityMode;
+    SoundService.instance.langCode = s.langCode;
   }
 
   Future<void> saveGame(SavedGameRecord record) async {

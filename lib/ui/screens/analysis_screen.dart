@@ -7,6 +7,7 @@ import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../core/pgn_codec.dart';
 import '../../data/famous_games_loader.dart';
+import '../../data/modern_players_service.dart';
 import '../../data/opening_database_service.dart';
 import '../../data/storage_service.dart';
 import '../../engine/coach_analyzer.dart';
@@ -276,8 +277,37 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   Future<void> _showFamousGamesSheet(AppStrings s) async {
     final all = await FamousGamesLoader.instance.loadAll();
     if (!mounted) return;
+    final hr = _storage.settings.value.isCroatian;
     String query = '';
     String colFilter = 'all';
+    List<FamousGameEntry> liveGames = [];
+    bool searchingOnline = false;
+    String onlineStatus = '';
+
+    Future<void> searchOnline(
+      String username,
+      StateSetter setSheet, {
+      bool lichess = false,
+    }) async {
+      final clean = username.trim();
+      if (clean.isEmpty) return;
+      setSheet(() {
+        searchingOnline = true;
+        onlineStatus = hr
+            ? 'Tražim "$clean" (${lichess ? "Lichess" : "Chess.com"})...'
+            : 'Searching "$clean" (${lichess ? "Lichess" : "Chess.com"})...';
+      });
+      final found = lichess
+          ? await ModernPlayersService.instance.fetchLichessPlayer(clean, limit: 25)
+          : await ModernPlayersService.instance.fetchChessComPlayer(clean, limit: 25);
+      setSheet(() {
+        searchingOnline = false;
+        liveGames = found;
+        onlineStatus = found.isEmpty
+            ? (hr ? 'Nema rezultata na ${lichess ? "Lichess" : "Chess.com"}.' : 'No online games found.')
+            : '${found.length} online (${lichess ? "Lichess" : "Chess.com"})';
+      });
+    }
 
     showModalBottomSheet<void>(
       context: context,
@@ -288,26 +318,28 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          final filtered = all.where((g) {
+          final filteredOffline = all.where((g) {
             if (colFilter != 'all' && g.collection != colFilter) return false;
             if (query.isEmpty) return true;
             final q = query.toLowerCase();
             return g.title.toLowerCase().contains(q) ||
                 g.white.toLowerCase().contains(q) ||
                 g.black.toLowerCase().contains(q) ||
+                g.colMatch(q) ||
                 g.eco.toLowerCase().contains(q) ||
                 g.year.contains(q);
           }).toList();
+          final shown = liveGames.isNotEmpty ? liveGames : filteredOffline;
 
           return DraggableScrollableSheet(
             expand: false,
-            initialChildSize: 0.78,
-            maxChildSize: 0.94,
-            minChildSize: 0.45,
+            initialChildSize: 0.84,
+            maxChildSize: 0.95,
+            minChildSize: 0.5,
             builder: (_, scrollCtrl) => Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -321,49 +353,100 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '🏆 ${s.famousGames} (${filtered.length})',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                      ),
                       const SizedBox(height: 8),
+                      Text(
+                        '🏆 ${s.famousGames} (${shown.length})',
+                        style: const TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 6),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
                             for (final c in const [
                               ('all', 'All'),
+                              ('Hikaru Nakamura', 'Nakamura'),
+                              ('Magnus Carlsen', 'Carlsen'),
+                              ('Fabiano Caruana', 'Caruana'),
+                              ('Alireza Firouzja', 'Firouzja'),
+                              ('Gukesh D', 'Gukesh'),
+                              ('Ian Nepomniachtchi', 'Nepo'),
                               ('Immortal Classics', 'Classics'),
-                              ('Fischer 60', 'Fischer 60'),
-                              ('Mikhail Tal', 'Mikhail Tal'),
+                              ('Mikhail Tal', 'Tal'),
+                              ('Bobby Fischer', 'Fischer'),
+                              ('Max Euwe', 'Euwe'),
                             ])
                               Padding(
-                                padding: const EdgeInsets.only(right: 6),
+                                padding: const EdgeInsets.only(right: 5),
                                 child: ChoiceChip(
-                                  label: Text(c.$2, style: const TextStyle(fontSize: 11.5)),
-                                  selected: colFilter == c.$1,
+                                  label: Text(
+                                    c.$1 == 'all' ? 'All (${all.length})' : c.$2,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  selected: liveGames.isEmpty && colFilter == c.$1,
                                   visualDensity: VisualDensity.compact,
-                                  onSelected: (_) => setSheet(() => colFilter = c.$1),
+                                  onSelected: (_) => setSheet(() {
+                                    liveGames = [];
+                                    onlineStatus = '';
+                                    colFilter = c.$1;
+                                  }),
                                 ),
                               ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        onChanged: (v) => setSheet(() => query = v),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: 'Morphy, Fischer, Tal, Kasparov, ECO...',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                          filled: true,
-                          fillColor: AppColors.surfaceHigh,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(color: AppColors.border),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              onChanged: (v) => setSheet(() {
+                                query = v;
+                                if (v.isEmpty) liveGames = [];
+                              }),
+                              onSubmitted: (v) => searchOnline(v, setSheet),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Nakamura, Carlsen, Gukesh, username...',
+                                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                                filled: true,
+                                fillColor: AppColors.surfaceHigh,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(color: AppColors.border),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 6),
+                          IconButton.filledTonal(
+                            tooltip: 'Search Chess.com Online',
+                            icon: const Icon(Icons.public_rounded, size: 18),
+                            onPressed: query.trim().isEmpty
+                                ? null
+                                : () => searchOnline(query, setSheet, lichess: false),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton.filledTonal(
+                            tooltip: 'Search Lichess Online',
+                            icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                            onPressed: query.trim().isEmpty
+                                ? null
+                                : () => searchOnline(query, setSheet, lichess: true),
+                          ),
+                        ],
                       ),
+                      if (searchingOnline)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6),
+                          child: LinearProgressIndicator(minHeight: 3),
+                        ),
+                      if (onlineStatus.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(onlineStatus,
+                              style: const TextStyle(fontSize: 11, color: AppColors.accentBright)),
+                        ),
                     ],
                   ),
                 ),
@@ -371,9 +454,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                   child: ListView.builder(
                     controller: scrollCtrl,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: filtered.length,
+                    itemCount: shown.length,
                     itemBuilder: (_, idx) {
-                      final g = filtered[idx];
+                      final g = shown[idx];
                       return Card(
                         margin: const EdgeInsets.only(bottom: 6),
                         child: ListTile(
@@ -427,7 +510,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                               _evaluateCurrent();
                             } catch (e) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('PGN error: $e'), backgroundColor: AppColors.danger),
+                                SnackBar(
+                                    content: Text('PGN error: $e'),
+                                    backgroundColor: AppColors.danger),
                               );
                             }
                           },

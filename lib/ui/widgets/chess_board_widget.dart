@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../audio/sound_service.dart';
 import '../../core/chess_position.dart';
 import '../../core/chess_types.dart';
 import '../../engine/engine_models.dart';
@@ -479,7 +480,10 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                   widget.lastMoveBadge != null && sq == widget.lastMoveTo;
 
                               return Expanded(
-                                child: Container(
+                                child: Semantics(
+                                  label: SoundService.instance.describeSquare(widget.position, sq),
+                                  button: true,
+                                  child: Container(
                                   decoration: BoxDecoration(
                                     color: bg,
                                     border: isHover
@@ -615,6 +619,7 @@ class _ChessBoardWidgetState extends State<ChessBoardWidget> {
                                         ),
                                     ],
                                   ),
+                                ),
                                 ),
                               );
                             }),

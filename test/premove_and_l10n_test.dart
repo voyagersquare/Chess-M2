@@ -4,8 +4,8 @@ import 'package:chess_m2/core/chess_types.dart';
 import 'package:chess_m2/l10n/app_strings.dart';
 
 void main() {
-  test('all 10 requested languages have non-empty core UI strings', () {
-    const codes = ['hr', 'en', 'sr', 'de', 'fr', 'it', 'es', 'ru', 'cs', 'pl'];
+  test('all 12 requested languages have non-empty core UI strings', () {
+    const codes = ['hr', 'en', 'sr', 'de', 'fr', 'it', 'es', 'ru', 'cs', 'pl', 'hi', 'zh'];
     expect(kSupportedLanguages.map((e) => e.code).toSet(), codes.toSet());
 
     for (final c in codes) {
@@ -18,6 +18,12 @@ void main() {
       expect(s.famousGames, isNotEmpty);
       expect(s.book, isNotEmpty);
       expect(s.newGame, isNotEmpty);
+      expect(s.noSavedGames, isNotEmpty);
+      expect(s.onlinePlay, isNotEmpty);
+      expect(s.drillFromStart, isNotEmpty);
+      expect(s.accessibilitySection, isNotEmpty);
+      expect(s.ttsLabel, isNotEmpty);
+      expect(s.readPosition, isNotEmpty);
     }
 
     // Confirm Serbian Cyrillic really uses Cyrillic characters
@@ -25,6 +31,15 @@ void main() {
     expect(sr.navPlay, 'Играј');
     expect(sr.navAnalyze, 'Анализа');
     expect(sr.navSettings, 'Подешавања');
+
+    // Confirm Hindi and Chinese use Devanagari and Han scripts
+    final hi = AppStrings('hi');
+    expect(hi.navPlay, 'खेलें');
+    expect(hi.onlinePlay, 'ऑनलाइन खेलें');
+
+    final zh = AppStrings('zh');
+    expect(zh.navPlay, '对弈');
+    expect(zh.onlinePlay, '在线对弈');
   });
 
   test('chained premoves validate cleanly against opponent replies', () {

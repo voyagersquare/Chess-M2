@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'core/chess_types.dart';
+import 'core/pgn_codec.dart';
+import 'data/famous_games_loader.dart';
 import 'data/opening_database_service.dart';
 import 'data/storage_service.dart';
 import 'engine/stockfish_service.dart';
@@ -10,6 +12,7 @@ import 'ui/screens/analysis_screen.dart';
 import 'ui/screens/history_screen.dart';
 import 'ui/screens/home_play_screen.dart';
 import 'ui/screens/settings_screen.dart';
+import 'ui/screens/splash_screen.dart';
 import 'ui/screens/training_hub_screen.dart';
 
 Future<void> main() async {
@@ -23,7 +26,7 @@ Future<void> main() async {
 
   await StorageService.instance.init();
   final settings = StorageService.instance.settings.value;
-  // Launch native Stockfish 19 ARM64 process & load GM opening books asynchronously
+  // Launch native Stockfish 19 ARM64 process & load GM opening books during the 5s splash
   StockfishService.instance.initialize(
     threads: settings.sfThreads,
     hashMb: settings.sfHashMb,
@@ -33,8 +36,15 @@ Future<void> main() async {
   runApp(const ChessM2App());
 }
 
-class ChessM2App extends StatelessWidget {
+class ChessM2App extends StatefulWidget {
   const ChessM2App({super.key});
+
+  @override
+  State<ChessM2App> createState() => _ChessM2AppState();
+}
+
+class _ChessM2AppState extends State<ChessM2App> {
+  bool _showSplash = true;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +52,9 @@ class ChessM2App extends StatelessWidget {
       title: 'Chess M2',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
-      home: const _MainShell(),
+      home: _showSplash
+          ? SplashScreen(onFinished: () => setState(() => _showSplash = false))
+          : const _MainShell(),
     );
   }
 }
@@ -89,6 +101,21 @@ class _MainShellState extends State<_MainShell> {
     setState(() => _tab = 1);
   }
 
+  void _analyzeFamousGame(FamousGameEntry game) {
+    try {
+      final parsed = PgnCodec.parse(game.pgn);
+      _openReview(
+        initialFen: parsed.initialFen,
+        chess960: parsed.chess960,
+        moves: parsed.moves,
+        whiteName: parsed.headers['White'] ?? game.white,
+        blackName: parsed.headers['Black'] ?? game.black,
+        result: parsed.result,
+        autoAnalyze: false,
+      );
+    } catch (_) {}
+  }
+
   void _playFromFen(String fen, {bool chess960 = false}) {
     _launchNotifier.value = GameLaunchRequest(
       initialFen: fen,
@@ -111,6 +138,7 @@ class _MainShellState extends State<_MainShell> {
               HomePlayScreen(
                 launchNotifier: _launchNotifier,
                 onOpenReview: _openReview,
+                onAnalyzeOnlineGame: _analyzeFamousGame,
               ),
               AnalysisScreen(
                 loadNotifier: _analysisNotifier,
@@ -119,6 +147,7 @@ class _MainShellState extends State<_MainShell> {
               ),
               TrainingHubScreen(
                 onPlayFromOpening: (fen) => _playFromFen(fen),
+                onAnalyzeOnlineGame: _analyzeFamousGame,
               ),
               HistoryScreen(
                 onOpenSavedGame: (parsed, autoAnalyze) {

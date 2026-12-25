@@ -1,6 +1,7 @@
 package com.voyagersquare.chess_m2
 
 import android.content.Intent
+import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -15,6 +16,7 @@ class MainActivity : FlutterActivity() {
     private val pendingEvents = ArrayDeque<Map<String, String>>()
     private var stockfish: StockfishProcess? = null
     private var soundManager: SoundManager? = null
+    private var ttsManager: TtsManager? = null
 
     private fun emitEvent(event: Map<String, String>) {
         val sink = eventSink
@@ -32,6 +34,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         soundManager = SoundManager(this)
+        ttsManager = TtsManager(this)
         stockfish = StockfishProcess(
             context = this,
             onLine = { line ->
@@ -83,6 +86,27 @@ class MainActivity : FlutterActivity() {
                         soundManager?.play(name, volume)
                         result.success(true)
                     }
+                    "speak" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val lang = call.argument<String>("lang") ?: "hr"
+                        val flush = call.argument<Boolean>("flush") ?: true
+                        ttsManager?.speak(text, lang, flush)
+                        result.success(true)
+                    }
+                    "stopSpeak" -> {
+                        ttsManager?.stop()
+                        result.success(true)
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (t: Throwable) {
+                            result.error("URL_ERROR", t.message, null)
+                        }
+                    }
                     "shareText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val title = call.argument<String>("title") ?: "Chess M2 PGN"
@@ -107,6 +131,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         stockfish?.stop()
         soundManager?.release()
+        ttsManager?.release()
         super.onDestroy()
     }
 }
